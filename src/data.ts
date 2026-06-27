@@ -27,11 +27,19 @@ export const confidenceLevels: Confidence[] = [
 ]
 
 export const defaultSettings: Settings = {
-  theme: 'system',
+  theme: 'beige',
   compactMode: false,
   showSolvedInLists: true,
   showDifficulty: true,
   showTopics: true,
+  showNotes: true,
+  googleSheets: {
+    spreadsheetUrl: '',
+    spreadsheetId: '',
+    enabled: false,
+    status: 'idle',
+    message: 'Paste a Google Sheets link and connect with Google to enable sync.',
+  },
   enabledPlatforms: platforms.reduce(
     (settings, platform) => ({ ...settings, [platform]: true }),
     {} as Record<Platform, boolean>,
@@ -46,6 +54,7 @@ const seedQuestions: Question[] = [
     title: 'Two Sum',
     difficulty: 'Easy',
     tags: ['Array', 'Hash Table'],
+    companies: ['Amazon', 'Google', 'Adobe'],
     links: {
       LeetCode: 'https://leetcode.com/problems/two-sum/',
       NeetCode: 'https://neetcode.io/problems/two-integer-sum',
@@ -60,6 +69,7 @@ const seedQuestions: Question[] = [
     title: 'Valid Anagram',
     difficulty: 'Easy',
     tags: ['String', 'Hash Table', 'Sorting'],
+    companies: ['Amazon', 'Microsoft'],
     links: {
       LeetCode: 'https://leetcode.com/problems/valid-anagram/',
       NeetCode: 'https://neetcode.io/problems/is-anagram',
@@ -73,6 +83,7 @@ const seedQuestions: Question[] = [
     title: 'Contains Duplicate',
     difficulty: 'Easy',
     tags: ['Array', 'Hash Set'],
+    companies: ['Apple', 'Amazon'],
     links: {
       LeetCode: 'https://leetcode.com/problems/contains-duplicate/',
       NeetCode: 'https://neetcode.io/problems/duplicate-integer',
@@ -86,6 +97,7 @@ const seedQuestions: Question[] = [
     title: 'Best Time to Buy and Sell Stock',
     difficulty: 'Easy',
     tags: ['Array', 'Sliding Window'],
+    companies: ['Amazon', 'Facebook', 'Bloomberg'],
     links: {
       LeetCode: 'https://leetcode.com/problems/best-time-to-buy-and-sell-stock/',
       NeetCode: 'https://neetcode.io/problems/buy-and-sell-crypto',
@@ -99,6 +111,7 @@ const seedQuestions: Question[] = [
     title: 'Valid Parentheses',
     difficulty: 'Easy',
     tags: ['String', 'Stack'],
+    companies: ['Google', 'Microsoft', 'Amazon'],
     links: {
       LeetCode: 'https://leetcode.com/problems/valid-parentheses/',
       GeeksForGeeks: 'https://www.geeksforgeeks.org/check-for-balanced-parentheses-in-an-expression/',
@@ -112,6 +125,7 @@ const seedQuestions: Question[] = [
     title: 'Merge Intervals',
     difficulty: 'Medium',
     tags: ['Array', 'Sorting', 'Intervals'],
+    companies: ['Facebook', 'Google', 'Microsoft'],
     links: {
       LeetCode: 'https://leetcode.com/problems/merge-intervals/',
       InterviewBit: 'https://www.interviewbit.com/problems/merge-intervals/',
@@ -125,6 +139,7 @@ const seedQuestions: Question[] = [
     title: 'Longest Substring Without Repeating Characters',
     difficulty: 'Medium',
     tags: ['String', 'Sliding Window', 'Hash Set'],
+    companies: ['Google', 'Amazon', 'Bloomberg'],
     links: {
       LeetCode: 'https://leetcode.com/problems/longest-substring-without-repeating-characters/',
       GeeksForGeeks: 'https://www.geeksforgeeks.org/length-of-the-longest-substring-without-repeating-characters/',
@@ -138,6 +153,7 @@ const seedQuestions: Question[] = [
     title: 'Kth Largest Element in an Array',
     difficulty: 'Medium',
     tags: ['Heap', 'Quickselect', 'Array'],
+    companies: ['Amazon', 'Meta', 'Apple'],
     links: {
       LeetCode: 'https://leetcode.com/problems/kth-largest-element-in-an-array/',
       GeeksForGeeks: 'https://www.geeksforgeeks.org/kth-smallest-largest-element-in-unsorted-array/',

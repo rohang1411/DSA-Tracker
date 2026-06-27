@@ -13,14 +13,16 @@ The central product idea is simple: a question should have one shared progress r
 - Create custom practice lists directly in the app.
 - Add one-off questions manually while preserving the global synced progress model.
 - Store multiple platform links per question, including LeetCode, GeeksForGeeks, InterviewBit, CodeChef, Codeforces, HackerRank, HackerEarth, and NeetCode.
+- Browse company-wise question lists from imported company metadata.
+- Normalize imported topic and company names so filters stay consistent.
 - Enable or disable which platforms are shown in the question table.
 - Mark favorites and browse them as a generated list.
-- Track completion status, solve count, confidence, and recent activity.
+- Track completion status, solve count, confidence, notes, and recent activity.
 - Persist settings and tracker data in the browser with no backend required.
 
 ## Current feature set
 
-- Dashboard with global solved count, total solve count, high-confidence count, list count, pie charts, and recent activity.
+- Dashboard with global solved count, total solve count, high-confidence count, list count, pie charts, company-wise list access, and recently solved questions.
 - Sidebar with all lists and per-list progress.
 - Synced done state across every list by using a shared per-question progress record.
 - Separate `done` and `doneCount` fields.
@@ -37,11 +39,12 @@ The central product idea is simple: a question should have one shared progress r
   - `.json`
   - `.md`
   - `.markdown`
-- Supported import column names include `title`, `problem`, `question`, `name`, `difficulty`, `tags`, `topic`, `aliases`, and platform-specific columns.
+- Supported import column names include variants such as `title`, `problem`, `problems`, `problem name`, `question`, `questions`, `question name`, `name`, `difficulty`, `level`, `tags`, `topic`, `category`, `aliases`, links, and platform-specific columns.
 - Markdown import supports table-like rows and simple Markdown links.
-- Settings page for theme, platform visibility, list behavior, compact density, export, and reset.
-- Settings toggles for difficulty and topic columns.
-- Beige light, black dark, and system theme support.
+- XLSX import scans every sheet, detects likely header rows, maps common column synonyms, uses sheet names as topic hints, and reads hyperlink relationships from question-title cells.
+- Settings page for theme, platform visibility, list behavior, table columns, compact density, export, and reset.
+- Settings toggles for difficulty, topic, and notes columns.
+- Multiple themes with matching typography: Claude beige, black, hacker terminal, minimal, and system.
 - Local JSON export for backups.
 
 ## Technical architecture
@@ -81,6 +84,7 @@ This split is the key design decision.
 - `title`
 - `difficulty`
 - `tags`
+- `companies`
 - `links`
 - `aliases`
 - timestamps
@@ -124,7 +128,21 @@ This keeps common overlaps like "Two Sum" stable while allowing platform links t
 
 The import flow creates or reuses a list by slugified list name. Every imported question is merged into the global question dictionary and then attached to the imported list and the All Questions list.
 
-Spreadsheet parsing is dynamically imported from `read-excel-file` so the main dashboard bundle stays small and fast. The spreadsheet parser is only loaded when the user imports an `.xlsx` file. Legacy binary `.xls` files are intentionally not supported in this version because the common parser package has unresolved security advisories.
+XLSX parsing uses a custom lightweight parser built on `fflate`. The parser reads workbook XML, all worksheet tabs, shared strings, and hyperlink relationship files. This lets the app detect questions when the link is embedded inside the question title cell instead of being placed in a separate URL column.
+
+The import engine is heuristic rather than template-bound:
+
+- It scans all sheets in an `.xlsx` workbook.
+- It scores likely header rows instead of assuming the first row is the header.
+- It recognizes common column variants such as `Question`, `Questions`, `Problem`, `Problems`, `Problem Name`, `Question Name`, `Link`, `Question Link`, `Problem Link`, `Topic`, `Tags`, `Category`, `Difficulty`, and `Level`.
+- It recognizes company metadata from columns such as `Company`, `Companies`, `Asked In`, and `Asked By`.
+- It ignores columns like `Notes`, `Takeaways`, `Approach`, `TC`, `SC`, `Revision`, `Status`, and `Solution` when inferring the question title.
+- It scans every cell for URLs and maps known domains to supported platforms.
+- It preserves hyperlinks attached to cells, especially question-title cells.
+- It uses non-generic sheet names as topic tags when a workbook splits topics into separate tabs.
+- It falls back to choosing the most plausible non-URL text cell as the title when headers are missing or unusual.
+
+Legacy binary `.xls` files are intentionally not supported in this version. Modern `.xlsx` is supported.
 
 ## Persistence
 
@@ -179,6 +197,17 @@ Important future problems to handle before shipping sync:
 
 If seamless multi-device sync becomes a core feature, the more robust architecture is a tiny backend or serverless worker that owns Google service credentials and exposes app-specific sync endpoints. That would avoid placing sensitive credentials in the browser and would make conflict handling more reliable.
 
+Current implementation:
+
+- Settings includes a Google Sheets database panel.
+- The user can paste a spreadsheet link once; the spreadsheet ID is extracted and stored locally.
+- When `VITE_GOOGLE_CLIENT_ID` is configured, the app uses Google Identity Services OAuth in the browser.
+- Sync creates/uses these tabs: `questions`, `lists`, `list_questions`, `progress`, `settings`, and `activity`.
+- Sync clears those tabs before writing the latest normalized data so deleted rows do not remain stale.
+- Auto-sync is debounced after local changes when enabled; manual Connect / sync is also available.
+- Access tokens are requested from Google and are not stored in local storage.
+- `VITE_GOOGLE_CLIENT_ID` is configured once for this app/environment. It is not created per spreadsheet and not created per user; each user signs in and grants access to the spreadsheet they provide.
+
 ## UI principles
 
 - Dashboard first, not a marketing page.
@@ -187,8 +216,9 @@ If seamless multi-device sync becomes a core feature, the more robust architectu
 - Compact action controls for done state, solve count, confidence, links, and favorites.
 - Sidebar progress makes each list visible without leaving the main workflow.
 - Settings persist and affect the interface immediately.
-- Theme tokens keep beige light mode and black dark mode consistent.
+- Theme tokens keep Claude beige, black, hacker, minimal, and system modes consistent.
 - Settings can be explicitly saved and confirmed with a toast, while still persisting immediately.
+- Confidence changes tint the entire question row so weak, medium, confident, and mastered questions are visually scannable.
 
 ## Known limitations
 
@@ -196,7 +226,7 @@ If seamless multi-device sync becomes a core feature, the more robust architectu
 - Import parsing is forgiving but not exhaustive. Very irregular sheets may need column cleanup.
 - Duplicate detection is good for common lists but not a full cross-platform problem-matching database.
 - Platform link editing after import is not yet exposed in the UI.
-- Notes exist in the data model but do not yet have a dedicated editor.
+- Notes are editable in the table and can be shown or hidden without changing stored data.
 
 ## Suggested next steps
 

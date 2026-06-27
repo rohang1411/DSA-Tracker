@@ -1,4 +1,4 @@
-import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import {
   ArrowUpRight,
@@ -11,13 +11,17 @@ import {
   Heart,
   Home,
   LayoutList,
+  Palette,
   Moon,
+  Pencil,
   Plus,
   RotateCcw,
+  Save,
   Search,
   Settings,
   Sparkles,
   Sun,
+  Terminal,
   Trash2,
   Upload,
   X,
@@ -25,6 +29,7 @@ import {
 import './App.css'
 import { confidenceLevels, createInitialState, createProgress, platforms } from './data'
 import { canonicalQuestionId, parseImportFile, slugify } from './importers'
+import { extractSpreadsheetId, syncTrackerToGoogleSheets } from './sheetsSync'
 import { loadState, resetState, saveState } from './storage'
 import type {
   Activity,
@@ -38,10 +43,25 @@ import type {
   TrackerState,
 } from './types'
 
-type ViewId = string | 'settings'
+type ViewId = string | 'settings' | 'company'
 type Toast = { title: string; message: string }
+type SortKey = 'title' | 'difficulty' | 'topics' | 'count' | 'confidence'
+type SortDirection = 'asc' | 'desc'
+type RecentSolved = { question: Question; progress: Progress }
 
 const colorPool = ['#276ef1', '#19a974', '#f59e0b', '#e11d48', '#8b5cf6', '#0891b2']
+const themeOptions: {
+  id: ThemePreference
+  name: string
+  description: string
+  icon: typeof Sparkles
+}[] = [
+  { id: 'beige', name: 'Claude', description: 'Warm beige workspace', icon: Sparkles },
+  { id: 'black', name: 'Black', description: 'Deep dark focus mode', icon: Moon },
+  { id: 'hacker', name: 'Hacker', description: 'Terminal green glow', icon: Terminal },
+  { id: 'minimal', name: 'Minimal', description: 'Black and white clarity', icon: Palette },
+  { id: 'system', name: 'System', description: 'Follow OS preference', icon: Sun },
+]
 const platformMeta: Record<Platform, { domain: string; short: string }> = {
   LeetCode: { domain: 'leetcode.com', short: 'LC' },
   GeeksForGeeks: { domain: 'geeksforgeeks.org', short: 'GFG' },
@@ -70,6 +90,13 @@ const listCompletion = (list: QuestionList, progress: Record<string, Progress>) 
 }
 
 const dedupe = <T,>(items: T[]) => Array.from(new Set(items))
+const confidenceClass = (confidence: Confidence) => `confidence-${slugify(confidence)}`
+const difficultyRank: Record<Question['difficulty'], number> = {
+  Easy: 1,
+  Medium: 2,
+  Hard: 3,
+  Unknown: 4,
+}
 
 const createActivity = (
   questionId: string,
@@ -106,6 +133,7 @@ const mergeQuestionIntoState = (
         ...existing,
         difficulty: existing.difficulty === 'Unknown' ? (imported.difficulty ?? 'Unknown') : existing.difficulty,
         tags: dedupe([...existing.tags, ...(imported.tags ?? [])]),
+        companies: dedupe([...(existing.companies ?? []), ...(imported.companies ?? [])]),
         aliases: dedupe([...existing.aliases, ...(imported.aliases ?? []), imported.title]),
         links: { ...existing.links, ...(imported.links ?? {}) },
         updatedAt: now,
@@ -115,6 +143,7 @@ const mergeQuestionIntoState = (
         title: imported.title,
         difficulty: imported.difficulty ?? 'Unknown',
         tags: imported.tags ?? [],
+        companies: imported.companies ?? [],
         links: imported.links ?? {},
         aliases: imported.aliases ?? [],
         createdAt: now,
@@ -153,16 +182,23 @@ function App() {
   const [state, setState] = useState(loadState)
   const [viewId, setViewId] = useState<ViewId>(state.activeListId)
   const [toast, setToast] = useState<Toast | null>(null)
+  const [selectedCompany, setSelectedCompany] = useState('Amazon')
+  const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(null)
+  const [editingListId, setEditingListId] = useState<string | null>(null)
+  const [sortKey, setSortKey] = useState<SortKey>('title')
+  const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
   const [query, setQuery] = useState('')
   const [tagFilter, setTagFilter] = useState('all')
+  const [companyFilter, setCompanyFilter] = useState('all')
   const [confidenceFilter, setConfidenceFilter] = useState<Confidence | 'all'>('all')
   const [newListName, setNewListName] = useState('')
   const [manualTitle, setManualTitle] = useState('')
   const [manualLink, setManualLink] = useState('')
-  const [importListName, setImportListName] = useState('')
   const [importStatus, setImportStatus] = useState('Ready for XLSX, CSV, TSV, JSON, or Markdown.')
   const importInputRef = useRef<HTMLInputElement>(null)
   const toastTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const syncTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lastSyncedSignature = useRef('')
 
   useEffect(() => saveState(state), [state])
 
@@ -172,19 +208,107 @@ function App() {
       root.removeAttribute('data-theme')
       return
     }
-    root.dataset.theme = state.settings.theme
+    root.dataset.theme =
+      state.settings.theme === 'light'
+        ? 'beige'
+        : state.settings.theme === 'dark'
+          ? 'black'
+          : state.settings.theme
   }, [state.settings.theme])
 
-  const notify = (title: string, message: string) => {
+  const notify = useCallback((title: string, message: string) => {
     if (toastTimeout.current) clearTimeout(toastTimeout.current)
     setToast({ title, message })
     toastTimeout.current = setTimeout(() => setToast(null), 2600)
-  }
+  }, [])
+
+  const syncSignature = useMemo(() => {
+    const settingsWithoutSync = Object.fromEntries(
+      Object.entries(state.settings).filter(([key]) => key !== 'googleSheets'),
+    )
+    return JSON.stringify({
+      questions: state.questions,
+      lists: state.lists,
+      progress: state.progress,
+      activity: state.activity,
+      settings: settingsWithoutSync,
+    })
+  }, [state.activity, state.lists, state.progress, state.questions, state.settings])
+
+  const updateGoogleSheetsSettings = useCallback((
+    partial: Partial<TrackerState['settings']['googleSheets']>,
+  ) => {
+    setState((current) => ({
+      ...current,
+      settings: {
+        ...current.settings,
+        googleSheets: {
+          ...current.settings.googleSheets,
+          ...partial,
+        },
+      },
+    }))
+  }, [])
+
+  const runSheetsSync = useCallback(async (mode: 'manual' | 'auto' = 'manual') => {
+    const spreadsheetId = state.settings.googleSheets.spreadsheetId
+    if (!spreadsheetId) {
+      updateGoogleSheetsSettings({
+        status: 'needs-config',
+        message: 'Paste a valid Google Sheets URL before syncing.',
+      })
+      return
+    }
+
+    try {
+      updateGoogleSheetsSettings({ status: 'syncing', message: 'Syncing tracker data to Google Sheets...' })
+      await syncTrackerToGoogleSheets(state, spreadsheetId)
+      lastSyncedSignature.current = syncSignature
+      updateGoogleSheetsSettings({
+        enabled: true,
+        status: 'synced',
+        lastSyncedAt: new Date().toISOString(),
+        message: mode === 'auto' ? 'Auto-synced to Google Sheets.' : 'Synced to Google Sheets.',
+      })
+      if (mode === 'manual') notify('Google Sheets synced', 'Your tracker database was updated.')
+    } catch (error) {
+      updateGoogleSheetsSettings({
+        status: 'error',
+        message: error instanceof Error ? error.message : 'Google Sheets sync failed.',
+      })
+      if (mode === 'manual') notify('Google Sheets sync failed', 'Check the settings panel for details.')
+    }
+  }, [notify, state, syncSignature, updateGoogleSheetsSettings])
+
+  useEffect(() => {
+    const sync = state.settings.googleSheets
+    if (!sync.enabled || !sync.spreadsheetId || sync.status === 'syncing') return
+    if (lastSyncedSignature.current === syncSignature) return
+
+    if (syncTimeout.current) clearTimeout(syncTimeout.current)
+    syncTimeout.current = setTimeout(() => {
+      void runSheetsSync('auto')
+    }, 1800)
+  }, [runSheetsSync, state.settings.googleSheets, syncSignature])
 
   const favoriteIds = useMemo(
     () => Object.entries(state.progress).filter(([, progress]) => progress.favorite).map(([id]) => id),
     [state.progress],
   )
+
+  const companies = useMemo(
+    () =>
+      dedupe(Object.values(state.questions).flatMap((question) => question.companies ?? [])).sort((a, b) =>
+        a.localeCompare(b),
+      ),
+    [state.questions],
+  )
+
+  useEffect(() => {
+    if (companies.length && !companies.includes(selectedCompany)) {
+      setSelectedCompany(companies[0])
+    }
+  }, [companies, selectedCompany])
 
   const lists = useMemo(() => {
     const listEntries = Object.values(state.lists).map((list) =>
@@ -193,15 +317,59 @@ function App() {
     return listEntries
   }, [favoriteIds, state.lists])
 
-  const activeList = useMemo(
-    () => lists.find((list) => list.id === viewId) ?? lists[0],
-    [lists, viewId],
-  )
+  const activeList = useMemo(() => {
+    if (viewId === 'company') {
+      const questionIds = Object.values(state.questions)
+        .filter((question) => (question.companies ?? []).includes(selectedCompany))
+        .map((question) => question.id)
+
+      return {
+        id: 'company',
+        name: selectedCompany ? `${selectedCompany} Questions` : 'Company Questions',
+        description: 'Company-wise practice list built from imported metadata and seed data.',
+        questionIds,
+        color: '#8b5cf6',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }
+    }
+
+    return lists.find((list) => list.id === viewId) ?? lists[0]
+  }, [lists, selectedCompany, state.questions, viewId])
 
   const allTags = useMemo(
-    () => dedupe(Object.values(state.questions).flatMap((question) => question.tags)).sort(),
-    [state.questions],
+    () =>
+      dedupe(
+        (activeList?.questionIds ?? [])
+          .map((id) => state.questions[id])
+          .filter(Boolean)
+          .flatMap((question) => question.tags),
+      ).sort(),
+    [activeList?.questionIds, state.questions],
   )
+
+  const listCompanies = useMemo(
+    () =>
+      dedupe(
+        (activeList?.questionIds ?? [])
+          .map((id) => state.questions[id])
+          .filter(Boolean)
+          .flatMap((question) => question.companies ?? []),
+      ).sort(),
+    [activeList?.questionIds, state.questions],
+  )
+
+  useEffect(() => {
+    if (tagFilter !== 'all' && !allTags.includes(tagFilter)) {
+      setTagFilter('all')
+    }
+  }, [allTags, tagFilter])
+
+  useEffect(() => {
+    if (companyFilter !== 'all' && !listCompanies.includes(companyFilter)) {
+      setCompanyFilter('all')
+    }
+  }, [companyFilter, listCompanies])
 
   const currentQuestions = useMemo(() => {
     const sourceIds = activeList?.questionIds ?? []
@@ -213,15 +381,45 @@ function App() {
         const text = `${question.title} ${question.tags.join(' ')} ${question.aliases.join(' ')}`.toLowerCase()
         const matchesQuery = text.includes(query.toLowerCase())
         const matchesTag = tagFilter === 'all' || question.tags.includes(tagFilter)
+        const matchesCompany =
+          companyFilter === 'all' || (question.companies ?? []).includes(companyFilter)
         const matchesConfidence =
           confidenceFilter === 'all' || progress.confidence === confidenceFilter
         const matchesSolved = state.settings.showSolvedInLists || !progress.done
-        return matchesQuery && matchesTag && matchesConfidence && matchesSolved
+        return matchesQuery && matchesTag && matchesCompany && matchesConfidence && matchesSolved
+      })
+      .sort((first, second) => {
+        const firstProgress = state.progress[first.id] ?? createProgress()
+        const secondProgress = state.progress[second.id] ?? createProgress()
+        const direction = sortDirection === 'asc' ? 1 : -1
+
+        const compareText = (left: string, right: string) => left.localeCompare(right) * direction
+
+        if (sortKey === 'difficulty') {
+          return (difficultyRank[first.difficulty] - difficultyRank[second.difficulty]) * direction
+        }
+        if (sortKey === 'topics') {
+          return compareText(first.tags[0] ?? '', second.tags[0] ?? '')
+        }
+        if (sortKey === 'count') {
+          return ((firstProgress.doneCount ?? 0) - (secondProgress.doneCount ?? 0)) * direction
+        }
+        if (sortKey === 'confidence') {
+          return (
+            confidenceLevels.indexOf(firstProgress.confidence) -
+            confidenceLevels.indexOf(secondProgress.confidence)
+          ) * direction
+        }
+
+        return compareText(first.title, second.title)
       })
   }, [
     activeList?.questionIds,
+    companyFilter,
     confidenceFilter,
     query,
+    sortDirection,
+    sortKey,
     state.progress,
     state.questions,
     state.settings.showSolvedInLists,
@@ -238,12 +436,19 @@ function App() {
     return { total: allQuestions.length, done, attempts, confident }
   }, [state.progress, state.questions])
 
-  const recent = useMemo(
+  const recent = useMemo<RecentSolved[]>(
     () =>
-      state.activity
-        .filter((activity) => state.questions[activity.questionId])
+      Object.entries(state.progress)
+        .filter(([, progress]) => progress.done && progress.lastDoneAt)
+        .map(([questionId, progress]) => ({ question: state.questions[questionId], progress }))
+        .filter((item): item is RecentSolved => Boolean(item.question))
+        .sort(
+          (first, second) =>
+            new Date(second.progress.lastDoneAt ?? 0).getTime() -
+            new Date(first.progress.lastDoneAt ?? 0).getTime(),
+        )
         .slice(0, 8),
-    [state.activity, state.questions],
+    [state.progress, state.questions],
   )
 
   const updateQuestionProgress = (
@@ -293,7 +498,7 @@ function App() {
           lastDoneAt: amount > 0 ? new Date().toISOString() : progress.lastDoneAt,
         }
       },
-      'done',
+      amount > 0 ? 'done' : 'reopened',
       amount > 0 ? 'Added one solve count' : 'Reduced solve count',
     )
   }
@@ -305,6 +510,19 @@ function App() {
       'confidence',
       `Confidence set to ${confidence}`,
     )
+  }
+
+  const updateNotes = (questionId: string, notes: string) => {
+    setState((current) => ({
+      ...current,
+      progress: {
+        ...current.progress,
+        [questionId]: {
+          ...(current.progress[questionId] ?? createProgress()),
+          notes,
+        },
+      },
+    }))
   }
 
   const toggleFavorite = (questionId: string) => {
@@ -345,7 +563,10 @@ function App() {
 
   const addManualQuestion = () => {
     if (!manualTitle.trim()) return
-    const targetListId = viewId === 'settings' ? 'dashboard' : activeList.id
+    const targetListId =
+      viewId === 'settings' || ['company', 'favorites'].includes(activeList.id)
+        ? 'dashboard'
+        : activeList.id
     const link = manualLink.trim()
     const platform = link ? platforms.find((item) => link.toLowerCase().includes(item.toLowerCase().replace(/\s/g, ''))) : undefined
     const imported: ImportedQuestion = {
@@ -374,7 +595,7 @@ function App() {
     try {
       setImportStatus(`Reading ${file.name}...`)
       const imported = await parseImportFile(file)
-      const name = importListName.trim() || file.name.replace(/\.[^.]+$/, '')
+      const name = file.name.replace(/\.[^.]+$/, '')
       const listId = slugify(name)
       const now = new Date().toISOString()
 
@@ -411,7 +632,6 @@ function App() {
 
       setViewId(listId)
       setImportStatus(`Imported ${imported.length} questions into ${name}.`)
-      setImportListName('')
       event.target.value = ''
       notify('Import complete', `${imported.length} questions merged into ${name}.`)
     } catch (error) {
@@ -457,6 +677,38 @@ function App() {
     notify('Settings saved', 'Preferences are cached in this browser.')
   }
 
+  const renameList = (listId: string, name: string) => {
+    const trimmed = name.trim()
+    if (!trimmed || ['dashboard', 'favorites', 'company'].includes(listId)) return
+    setState((current) => ({
+      ...current,
+      lists: {
+        ...current.lists,
+        [listId]: {
+          ...current.lists[listId],
+          name: trimmed,
+          updatedAt: new Date().toISOString(),
+        },
+      },
+    }))
+  }
+
+  const removeQuestionFromList = (listId: string, questionId: string) => {
+    if (['dashboard', 'favorites', 'company'].includes(listId)) return
+    setState((current) => ({
+      ...current,
+      lists: {
+        ...current.lists,
+        [listId]: {
+          ...current.lists[listId],
+          questionIds: current.lists[listId].questionIds.filter((id) => id !== questionId),
+          updatedAt: new Date().toISOString(),
+        },
+      },
+    }))
+    notify('Question removed', 'The question was removed from this list only.')
+  }
+
   const deleteList = (listId: string) => {
     if (['dashboard', 'favorites'].includes(listId)) return
     setState((current) => {
@@ -491,6 +743,15 @@ function App() {
         >
           <Home size={18} />
           <span>Dashboard</span>
+        </button>
+
+        <button
+          className={clsx('nav-item', viewId === 'company' && 'active')}
+          type="button"
+          onClick={() => setViewId('company')}
+        >
+          <LayoutList size={18} />
+          <span>Companies</span>
         </button>
 
         <div className="sidebar-section">
@@ -555,16 +816,36 @@ function App() {
             exportData={exportData}
             restoreDefaults={restoreDefaults}
             saveSettingsNow={saveSettingsNow}
+            updateGoogleSheetsSettings={updateGoogleSheetsSettings}
+            runSheetsSync={() => void runSheetsSync('manual')}
           />
         ) : (
           <>
             <section className="topbar">
               <div>
-                <p className="eyebrow">{activeList.id === 'dashboard' ? 'Unified tracker' : 'Practice list'}</p>
+                <p className="eyebrow">
+                  {activeList.id === 'dashboard'
+                    ? 'Unified tracker'
+                    : activeList.id === 'company'
+                      ? 'Company list'
+                      : 'Practice list'}
+                </p>
                 <h1>{activeList.id === 'dashboard' ? 'Dashboard' : activeList.name}</h1>
                 <p>{activeList.description}</p>
               </div>
               <div className="top-actions">
+                {activeList.id === 'company' && (
+                  <select
+                    className="company-header-select"
+                    value={selectedCompany}
+                    onChange={(event) => setSelectedCompany(event.target.value)}
+                    aria-label="Select company list"
+                  >
+                    {companies.map((company) => (
+                      <option key={company}>{company}</option>
+                    ))}
+                  </select>
+                )}
                 <button className="icon-button" type="button" title="Export data" onClick={exportData}>
                   <Download size={18} />
                 </button>
@@ -580,7 +861,15 @@ function App() {
             </section>
 
             {activeList.id === 'dashboard' && (
-              <Dashboard state={state} stats={stats} recent={recent} setViewId={setViewId} />
+              <Dashboard
+                state={state}
+                stats={stats}
+                recent={recent}
+                companies={companies}
+                selectedCompany={selectedCompany}
+                setSelectedCompany={setSelectedCompany}
+                setViewId={setViewId}
+              />
             )}
 
             <section className="command-band">
@@ -593,11 +882,19 @@ function App() {
                 />
               </div>
               <select value={tagFilter} onChange={(event) => setTagFilter(event.target.value)}>
-                <option value="all">All tags</option>
+                <option value="all">All topics</option>
                 {allTags.map((tag) => (
                   <option key={tag}>{tag}</option>
                 ))}
               </select>
+              {activeList.id !== 'company' && (
+                <select value={companyFilter} onChange={(event) => setCompanyFilter(event.target.value)}>
+                  <option value="all">All companies</option>
+                  {listCompanies.map((company) => (
+                    <option key={company}>{company}</option>
+                  ))}
+                </select>
+              )}
               <select
                 value={confidenceFilter}
                 onChange={(event) => setConfidenceFilter(event.target.value as Confidence | 'all')}
@@ -615,12 +912,7 @@ function App() {
                   <h2>Import list</h2>
                   <p>{importStatus}</p>
                 </div>
-                <div className="inline-fields">
-                  <input
-                    placeholder="List name"
-                    value={importListName}
-                    onChange={(event) => setImportListName(event.target.value)}
-                  />
+                <div className="inline-fields import-fields">
                   <input
                     ref={importInputRef}
                     type="file"
@@ -641,12 +933,12 @@ function App() {
                 </div>
                 <div className="inline-fields">
                   <input
-                    placeholder="Question title"
+                    placeholder="Title"
                     value={manualTitle}
                     onChange={(event) => setManualTitle(event.target.value)}
                   />
                   <input
-                    placeholder="Optional platform link"
+                    placeholder="Link"
                     value={manualLink}
                     onChange={(event) => setManualLink(event.target.value)}
                   />
@@ -665,7 +957,19 @@ function App() {
               toggleDone={toggleDone}
               updateDoneCount={updateDoneCount}
               setConfidence={setConfidence}
+              updateNotes={updateNotes}
               toggleFavorite={toggleFavorite}
+              selectedQuestionId={selectedQuestionId}
+              setSelectedQuestionId={setSelectedQuestionId}
+              editingListId={editingListId}
+              setEditingListId={setEditingListId}
+              renameList={renameList}
+              removeQuestionFromList={removeQuestionFromList}
+              lists={lists}
+              sortKey={sortKey}
+              sortDirection={sortDirection}
+              setSortKey={setSortKey}
+              setSortDirection={setSortDirection}
               deleteList={deleteList}
             />
           </>
@@ -680,11 +984,17 @@ function Dashboard({
   state,
   stats,
   recent,
+  companies,
+  selectedCompany,
+  setSelectedCompany,
   setViewId,
 }: {
   state: TrackerState
   stats: { total: number; done: number; attempts: number; confident: number }
-  recent: Activity[]
+  recent: RecentSolved[]
+  companies: string[]
+  selectedCompany: string
+  setSelectedCompany: (company: string) => void
   setViewId: (id: ViewId) => void
 }) {
   const cards = [
@@ -700,6 +1010,9 @@ function Dashboard({
       [question.difficulty]: counts[question.difficulty] + 1,
     }),
     { Easy: 0, Medium: 0, Hard: 0, Unknown: 0 } as Record<Question['difficulty'], number>,
+  )
+  const selectedCompanyQuestions = Object.values(state.questions).filter((question) =>
+    (question.companies ?? []).includes(selectedCompany),
   )
 
   return (
@@ -736,26 +1049,58 @@ function Dashboard({
           ]}
         />
       </div>
-      <div className="recent-panel">
-        <div className="panel-heading">
-          <h2>Recently done</h2>
-          <span>{recent.length} updates</span>
-        </div>
-        <div className="activity-list">
-          {recent.length === 0 ? (
-            <p className="empty-copy">Mark a question done and it will appear here.</p>
-          ) : (
-            recent.map((activity) => (
+      {recent.length > 0 && (
+        <div className="recent-panel">
+          <div className="panel-heading">
+            <h2>Recently solved</h2>
+            <span>{recent.length} solves</span>
+          </div>
+          <div className="activity-list">
+            {recent.map((item) => (
               <button
                 type="button"
                 className="activity-item"
-                key={activity.id}
+                key={`${item.question.id}-${item.progress.lastDoneAt}`}
                 onClick={() => setViewId('dashboard')}
               >
-                <span>{activity.detail}</span>
-                <small>{formatDate(activity.at)}</small>
+                <span>{item.question.title}</span>
+                <small>{formatDate(item.progress.lastDoneAt)}</small>
               </button>
-            ))
+            ))}
+          </div>
+        </div>
+      )}
+      <div className="company-panel">
+        <div className="panel-heading">
+          <div>
+            <h2>Company-wise list</h2>
+            <p>Select a company to focus on its repeated interview questions.</p>
+          </div>
+          <button type="button" onClick={() => setViewId('company')}>
+            Open list
+          </button>
+        </div>
+        <div className="company-controls">
+          <select
+            value={selectedCompany}
+            onChange={(event) => setSelectedCompany(event.target.value)}
+            aria-label="Select company"
+          >
+            {companies.map((company) => (
+              <option key={company}>{company}</option>
+            ))}
+          </select>
+          <span>{selectedCompanyQuestions.length} questions</span>
+        </div>
+        <div className="company-preview">
+          {selectedCompanyQuestions.slice(0, 5).map((question) => (
+            <button type="button" key={question.id} onClick={() => setViewId('company')}>
+              <strong>{question.title}</strong>
+              <span>{question.difficulty}</span>
+            </button>
+          ))}
+          {selectedCompanyQuestions.length === 0 && (
+            <p className="empty-copy">Import sheets with company columns to build this list.</p>
           )}
         </div>
       </div>
@@ -817,7 +1162,19 @@ function QuestionTable({
   toggleDone,
   updateDoneCount,
   setConfidence,
+  updateNotes,
   toggleFavorite,
+  selectedQuestionId,
+  setSelectedQuestionId,
+  editingListId,
+  setEditingListId,
+  renameList,
+  removeQuestionFromList,
+  lists,
+  sortKey,
+  sortDirection,
+  setSortKey,
+  setSortDirection,
   deleteList,
 }: {
   list: QuestionList
@@ -826,10 +1183,28 @@ function QuestionTable({
   toggleDone: (questionId: string) => void
   updateDoneCount: (questionId: string, amount: number) => void
   setConfidence: (questionId: string, confidence: Confidence) => void
+  updateNotes: (questionId: string, notes: string) => void
   toggleFavorite: (questionId: string) => void
+  selectedQuestionId: string | null
+  setSelectedQuestionId: (questionId: string | null) => void
+  editingListId: string | null
+  setEditingListId: (listId: string | null) => void
+  renameList: (listId: string, name: string) => void
+  removeQuestionFromList: (listId: string, questionId: string) => void
+  lists: QuestionList[]
+  sortKey: SortKey
+  sortDirection: SortDirection
+  setSortKey: (sortKey: SortKey) => void
+  setSortDirection: (sortDirection: SortDirection) => void
   deleteList: (listId: string) => void
 }) {
   const completion = listCompletion(list, state.progress)
+  const isEditing = editingListId === list.id
+  const selectedQuestion = selectedQuestionId ? state.questions[selectedQuestionId] : null
+  const selectedProgress = selectedQuestionId ? state.progress[selectedQuestionId] ?? createProgress() : null
+  const containingLists = selectedQuestionId
+    ? lists.filter((item) => item.questionIds.includes(selectedQuestionId))
+    : []
   const tableColumns = [
     '64px',
     'minmax(240px, 1.5fr)',
@@ -837,6 +1212,7 @@ function QuestionTable({
     state.settings.showTopics ? 'minmax(180px, 1fr)' : null,
     '126px',
     '230px',
+    state.settings.showNotes ? 'minmax(190px, .9fr)' : null,
     'minmax(168px, .8fr)',
     '76px',
   ]
@@ -847,13 +1223,32 @@ function QuestionTable({
     <section className="table-section">
       <div className="table-heading">
         <div>
-          <h2>{list.name}</h2>
+          {isEditing && !['dashboard', 'favorites', 'company'].includes(list.id) ? (
+            <input
+              className="list-name-editor"
+              value={list.name}
+              onChange={(event) => renameList(list.id, event.target.value)}
+              aria-label="Edit list name"
+            />
+          ) : (
+            <h2>{list.name}</h2>
+          )}
           <p>
             {completion.done} done, {completion.total - completion.done} remaining, {completion.percent}% complete
           </p>
         </div>
         <div className="heading-actions">
-          {!['dashboard', 'favorites'].includes(list.id) && (
+          {!['dashboard', 'favorites', 'company'].includes(list.id) && (
+            <button
+              type="button"
+              className={clsx('secondary-button', isEditing && 'active')}
+              onClick={() => setEditingListId(isEditing ? null : list.id)}
+            >
+              <Pencil size={16} />
+              {isEditing ? 'Done editing' : 'Edit list'}
+            </button>
+          )}
+          {!['dashboard', 'favorites', 'company'].includes(list.id) && (
             <button type="button" className="danger-button" onClick={() => deleteList(list.id)}>
               <Trash2 size={16} />
               Delete list
@@ -866,6 +1261,26 @@ function QuestionTable({
         <span style={{ width: `${completion.percent}%`, background: list.color }} />
       </div>
 
+      <div className="table-tools">
+        <label>
+          Sort by
+          <select value={sortKey} onChange={(event) => setSortKey(event.target.value as SortKey)}>
+            <option value="title">Question name</option>
+            <option value="difficulty">Difficulty</option>
+            <option value="topics">Topic names</option>
+            <option value="count">Count</option>
+            <option value="confidence">Confidence</option>
+          </select>
+        </label>
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={() => setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc')}
+        >
+          {sortDirection === 'asc' ? 'Ascending' : 'Descending'}
+        </button>
+      </div>
+
       <div className="question-table">
         <div className="table-row table-header" style={{ gridTemplateColumns: tableColumns }}>
           <span>Done</span>
@@ -874,6 +1289,7 @@ function QuestionTable({
           {state.settings.showTopics && <span>Topics</span>}
           <span>Count</span>
           <span>Confidence</span>
+          {state.settings.showNotes && <span>Notes</span>}
           <span>Platforms</span>
           <span>Favorite</span>
         </div>
@@ -888,14 +1304,23 @@ function QuestionTable({
             const progress = state.progress[question.id] ?? createProgress()
             return (
               <div
-                className={clsx('table-row question-row', progress.done && 'is-done')}
+                className={clsx(
+                  'table-row question-row',
+                  confidenceClass(progress.confidence),
+                  selectedQuestionId === question.id && 'selected',
+                  progress.done && 'is-done',
+                )}
                 key={question.id}
                 style={{ gridTemplateColumns: tableColumns }}
+                onClick={() => setSelectedQuestionId(question.id)}
               >
                 <button
                   type="button"
                   className={clsx('done-toggle', progress.done && 'checked')}
-                  onClick={() => toggleDone(question.id)}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    toggleDone(question.id)
+                  }}
                   aria-label={`Mark ${question.title} ${progress.done ? 'not done' : 'done'}`}
                 >
                   {progress.done ? <Check size={16} /> : <Circle size={16} />}
@@ -923,17 +1348,30 @@ function QuestionTable({
                 )}
 
                 <div className="count-stepper">
-                  <button type="button" onClick={() => updateDoneCount(question.id, -1)}>
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      updateDoneCount(question.id, -1)
+                    }}
+                  >
                     -
                   </button>
                   <span>{progress.doneCount}</span>
-                  <button type="button" onClick={() => updateDoneCount(question.id, 1)}>
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      updateDoneCount(question.id, 1)
+                    }}
+                  >
                     +
                   </button>
                 </div>
 
                 <select
                   value={progress.confidence}
+                  onClick={(event) => event.stopPropagation()}
                   onChange={(event) => setConfidence(question.id, event.target.value as Confidence)}
                 >
                   {confidenceLevels.map((level) => (
@@ -941,13 +1379,31 @@ function QuestionTable({
                   ))}
                 </select>
 
+                {state.settings.showNotes && (
+                  <input
+                    className="notes-input"
+                    value={progress.notes ?? ''}
+                    placeholder="Notes"
+                    onClick={(event) => event.stopPropagation()}
+                    onChange={(event) => updateNotes(question.id, event.target.value)}
+                    aria-label={`Notes for ${question.title}`}
+                  />
+                )}
+
                 <div className="platform-links">
                   {platforms
                     .filter((platform) => state.settings.enabledPlatforms[platform])
                     .map((platform) => {
                       const href = question.links[platform]
                       return href ? (
-                        <a key={platform} href={href} target="_blank" rel="noreferrer" title={platform}>
+                        <a
+                          key={platform}
+                          href={href}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={platform}
+                          onClick={(event) => event.stopPropagation()}
+                        >
                           <img
                             src={`https://www.google.com/s2/favicons?domain=${platformMeta[platform].domain}&sz=32`}
                             alt=""
@@ -961,19 +1417,124 @@ function QuestionTable({
                     })}
                 </div>
 
-                <button
-                  type="button"
-                  className={clsx('favorite-button', progress.favorite && 'active')}
-                  onClick={() => toggleFavorite(question.id)}
-                  aria-label={`${progress.favorite ? 'Remove' : 'Add'} favorite`}
-                >
-                  <Heart size={17} fill={progress.favorite ? 'currentColor' : 'none'} />
-                </button>
+                {isEditing && !['dashboard', 'favorites', 'company'].includes(list.id) ? (
+                  <button
+                    type="button"
+                    className="remove-row-button"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      removeQuestionFromList(list.id, question.id)
+                    }}
+                    aria-label={`Remove ${question.title} from ${list.name}`}
+                  >
+                    <X size={17} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={clsx('favorite-button', progress.favorite && 'active')}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      toggleFavorite(question.id)
+                    }}
+                    aria-label={`${progress.favorite ? 'Remove' : 'Add'} favorite`}
+                  >
+                    <Heart size={17} fill={progress.favorite ? 'currentColor' : 'none'} />
+                  </button>
+                )}
               </div>
             )
           })
         )}
       </div>
+
+      {selectedQuestion && selectedProgress && (
+        <aside className="question-details">
+          <div className="details-heading">
+            <div>
+              <p className="eyebrow">Question details</p>
+              <h2>{selectedQuestion.title}</h2>
+            </div>
+            <button type="button" className="icon-button" onClick={() => setSelectedQuestionId(null)}>
+              <X size={18} />
+            </button>
+          </div>
+          <div className="details-grid">
+            <span>
+              Difficulty
+              <strong>{selectedQuestion.difficulty}</strong>
+            </span>
+            <span>
+              Solves
+              <strong>{selectedProgress.doneCount}</strong>
+            </span>
+            <span>
+              Confidence
+              <strong>{selectedProgress.confidence}</strong>
+            </span>
+            <span>
+              Last solved
+              <strong>{formatDate(selectedProgress.lastDoneAt)}</strong>
+            </span>
+          </div>
+          <div className="details-section">
+            <h3>Topics</h3>
+            <div className="topic-list">
+              {selectedQuestion.tags.length ? (
+                selectedQuestion.tags.map((tag) => <span key={tag}>{tag}</span>)
+              ) : (
+                <span>None</span>
+              )}
+            </div>
+          </div>
+          <div className="details-section">
+            <h3>Companies</h3>
+            <div className="topic-list company-tags">
+              {(selectedQuestion.companies ?? []).length ? (
+                selectedQuestion.companies.map((company) => <span key={company}>{company}</span>)
+              ) : (
+                <span>None</span>
+              )}
+            </div>
+          </div>
+          <div className="details-section">
+            <h3>Appears in lists</h3>
+            <div className="list-chip-row">
+              {containingLists.map((item) => (
+                <span key={item.id}>{item.name}</span>
+              ))}
+            </div>
+          </div>
+          <div className="details-section">
+            <h3>Links</h3>
+            <div className="platform-links detail-links">
+              {platforms.map((platform) => {
+                const href = selectedQuestion.links[platform]
+                return href ? (
+                  <a key={platform} href={href} target="_blank" rel="noreferrer" title={platform}>
+                    <img
+                      src={`https://www.google.com/s2/favicons?domain=${platformMeta[platform].domain}&sz=32`}
+                      alt=""
+                      width="16"
+                      height="16"
+                    />
+                    <span>{platformMeta[platform].short}</span>
+                    <ArrowUpRight size={12} />
+                  </a>
+                ) : null
+              })}
+            </div>
+          </div>
+          <div className="details-section">
+            <h3>Notes</h3>
+            <textarea
+              value={selectedProgress.notes ?? ''}
+              onChange={(event) => updateNotes(selectedQuestion.id, event.target.value)}
+              placeholder="Add notes, mistakes, approach, or revision cues..."
+            />
+          </div>
+        </aside>
+      )}
     </section>
   )
 }
@@ -985,6 +1546,8 @@ function SettingsView({
   exportData,
   restoreDefaults,
   saveSettingsNow,
+  updateGoogleSheetsSettings,
+  runSheetsSync,
 }: {
   state: TrackerState
   updateSettings: (settings: Partial<TrackerState['settings']>) => void
@@ -992,8 +1555,11 @@ function SettingsView({
   exportData: () => void
   restoreDefaults: () => void
   saveSettingsNow: () => void
+  updateGoogleSheetsSettings: (settings: Partial<TrackerState['settings']['googleSheets']>) => void
+  runSheetsSync: () => void
 }) {
   const setTheme = (theme: ThemePreference) => updateSettings({ theme })
+  const googleSheets = state.settings.googleSheets
 
   return (
     <section className="settings-page">
@@ -1006,49 +1572,37 @@ function SettingsView({
       </div>
 
       <div className="settings-grid">
-        <div className="settings-panel">
-          <h2>Theme</h2>
-          <div className="segmented">
-            <button
-              type="button"
-              className={state.settings.theme === 'system' ? 'active' : ''}
-              onClick={() => setTheme('system')}
-            >
-              <Sparkles size={16} />
-              System
-            </button>
-            <button
-              type="button"
-              className={state.settings.theme === 'light' ? 'active' : ''}
-              onClick={() => setTheme('light')}
-            >
-              <Sun size={16} />
-              Light
-            </button>
-            <button
-              type="button"
-              className={state.settings.theme === 'dark' ? 'active' : ''}
-              onClick={() => setTheme('dark')}
-            >
-              <Moon size={16} />
-              Dark
+        <div className="settings-panel wide">
+          <div className="settings-panel-title">
+            <div>
+              <h2>Theme studio</h2>
+              <p>Each theme changes colors, contrast, and typography.</p>
+            </div>
+            <button type="button" className="save-settings" onClick={saveSettingsNow}>
+              <Save size={17} />
+              Save
             </button>
           </div>
-        </div>
-
-        <div className="settings-panel">
-          <h2>Platform tracking</h2>
-          <div className="platform-settings">
-            {platforms.map((platform) => (
-              <label key={platform}>
-                <input
-                  type="checkbox"
-                  checked={state.settings.enabledPlatforms[platform]}
-                  onChange={(event) => setPlatformEnabled(platform, event.target.checked)}
-                />
-                <span>{platform}</span>
-              </label>
-            ))}
+          <div className="theme-grid">
+            {themeOptions.map((theme) => {
+              const Icon = theme.icon
+              const active =
+                state.settings.theme === theme.id ||
+                (theme.id === 'beige' && state.settings.theme === 'light') ||
+                (theme.id === 'black' && state.settings.theme === 'dark')
+              return (
+                <button
+                  type="button"
+                  className={clsx('theme-card', `theme-card-${theme.id}`, active && 'active')}
+                  key={theme.id}
+                  onClick={() => setTheme(theme.id)}
+                >
+                  <Icon size={18} />
+                  <strong>{theme.name}</strong>
+                  <span>{theme.description}</span>
+                </button>
+              )
+            })}
           </div>
         </div>
 
@@ -1086,38 +1640,132 @@ function SettingsView({
             />
             <span>Show topic names</span>
           </label>
+          <label className="toggle-row">
+            <input
+              type="checkbox"
+              checked={state.settings.showNotes}
+              onChange={(event) => updateSettings({ showNotes: event.target.checked })}
+            />
+            <span>Show notes column</span>
+          </label>
         </div>
 
         <div className="settings-panel">
-          <h2>Data and cache</h2>
-          <p className="settings-copy">Tracker data and preferences are cached locally in this browser.</p>
-          <div className="settings-actions">
-            <button type="button" onClick={saveSettingsNow}>
-              <Check size={17} />
-              Save settings
-            </button>
-            <button type="button" onClick={exportData}>
-              <Download size={17} />
-              Export backup
-            </button>
-            <button type="button" className="danger-button" onClick={restoreDefaults}>
-              <RotateCcw size={17} />
-              Reset demo data
-            </button>
+          <h2>Platform tracking</h2>
+          <div className="platform-settings compact-platforms">
+            {platforms.map((platform) => (
+              <label key={platform}>
+                <input
+                  type="checkbox"
+                  checked={state.settings.enabledPlatforms[platform]}
+                  onChange={(event) => setPlatformEnabled(platform, event.target.checked)}
+                />
+                <img
+                  src={`https://www.google.com/s2/favicons?domain=${platformMeta[platform].domain}&sz=32`}
+                  alt=""
+                  width="16"
+                  height="16"
+                />
+                <span>{platform}</span>
+              </label>
+            ))}
           </div>
         </div>
 
         <div className="settings-panel wide">
+          <div className="settings-panel-title">
+            <div>
+              <h2>Google Sheets database</h2>
+              <p>Paste one spreadsheet link. The app writes normalized tracker tables into that file.</p>
+            </div>
+            <button type="button" className="save-settings" onClick={runSheetsSync}>
+              <Save size={17} />
+              Connect / sync
+            </button>
+          </div>
+          <div className="sheets-sync-grid">
+            <label>
+              Spreadsheet link
+              <input
+                value={googleSheets.spreadsheetUrl}
+                placeholder="https://docs.google.com/spreadsheets/d/..."
+                onChange={(event) => {
+                  const spreadsheetUrl = event.target.value
+                  updateGoogleSheetsSettings({
+                    spreadsheetUrl,
+                    spreadsheetId: extractSpreadsheetId(spreadsheetUrl),
+                    status: spreadsheetUrl ? 'ready' : 'idle',
+                    message: spreadsheetUrl
+                      ? 'Ready to connect with Google and sync.'
+                      : 'Paste a Google Sheets link and connect with Google to enable sync.',
+                  })
+                }}
+              />
+            </label>
+            <label className="toggle-row">
+              <input
+                type="checkbox"
+                checked={googleSheets.enabled}
+                onChange={(event) =>
+                  updateGoogleSheetsSettings({
+                    enabled: event.target.checked,
+                    status: event.target.checked ? 'ready' : 'idle',
+                    message: event.target.checked
+                      ? 'Auto-sync is enabled. Changes will sync after authorization.'
+                      : 'Auto-sync is paused.',
+                  })
+                }
+              />
+              <span>Auto-sync changes to this spreadsheet</span>
+            </label>
+          </div>
+          <div className={clsx('sync-status', `sync-status-${googleSheets.status}`)}>
+            <strong>{googleSheets.status.replace('-', ' ')}</strong>
+            <span>
+              {googleSheets.message}
+              {googleSheets.lastSyncedAt ? ` Last synced ${formatDate(googleSheets.lastSyncedAt)}.` : ''}
+            </span>
+          </div>
+          {!import.meta.env.VITE_GOOGLE_CLIENT_ID && (
+            <p className="settings-copy">
+              Add <code>VITE_GOOGLE_CLIENT_ID</code> to <code>.env.local</code> to enable Google OAuth writes.
+              A spreadsheet editor link alone cannot authorize API updates.
+            </p>
+          )}
+        </div>
+
+        <div className="settings-panel wide">
+          <div className="settings-panel-title">
+            <div>
+              <h2>Data and cache</h2>
+              <p>Tracker data, notes, and preferences are cached locally in this browser.</p>
+            </div>
+            <div className="settings-actions">
+              <button type="button" onClick={exportData}>
+                <Download size={17} />
+                Export
+              </button>
+              <button type="button" className="danger-button" onClick={restoreDefaults}>
+                <RotateCcw size={17} />
+                Reset
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="settings-panel wide compact-help">
           <h2>Import format hints</h2>
           <div className="hint-grid">
             <span>title / problem / question</span>
+            <span>problem name / question name</span>
             <span>difficulty</span>
             <span>tags / topic</span>
-            <span>leetcode, geeksforgeeks, neetcode...</span>
+            <span>hyperlinked titles</span>
+            <span>leetcode, gfg, neetcode...</span>
           </div>
           <button type="button" className="close-chip">
             <X size={15} />
-            Duplicate titles and links are merged automatically
+            Multi-sheet imports are scanned and merged automatically
           </button>
         </div>
       </div>

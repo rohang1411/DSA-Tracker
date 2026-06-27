@@ -14,13 +14,14 @@ export type Platform =
   | 'HackerEarth'
   | 'NeetCode'
 
-export type ThemePreference = 'system' | 'light' | 'dark'
+export type ThemePreference = 'system' | 'beige' | 'black' | 'hacker' | 'minimal' | 'light' | 'dark'
 
 export type Question = {
   id: string
   title: string
   difficulty: 'Easy' | 'Medium' | 'Hard' | 'Unknown'
   tags: string[]
+  companies: string[]
   links: Partial<Record<Platform, string>>
   aliases: string[]
   createdAt: string
@@ -49,7 +50,7 @@ export type Progress = {
 export type Activity = {
   id: string
   questionId: string
-  action: 'done' | 'reopened' | 'confidence' | 'favorite' | 'import'
+  action: 'done' | 'reopened' | 'confidence' | 'favorite' | 'import' | 'notes'
   at: string
   detail: string
 }
@@ -61,6 +62,15 @@ export type Settings = {
   showSolvedInLists: boolean
   showDifficulty: boolean
   showTopics: boolean
+  showNotes: boolean
+  googleSheets: {
+    spreadsheetUrl: string
+    spreadsheetId: string
+    enabled: boolean
+    lastSyncedAt?: string
+    status: 'idle' | 'needs-config' | 'ready' | 'syncing' | 'synced' | 'error'
+    message: string
+  }
 }
 
 export type TrackerState = {
@@ -76,6 +86,7 @@ export type ImportedQuestion = {
   title: string
   difficulty?: Question['difficulty']
   tags?: string[]
+  companies?: string[]
   links?: Partial<Record<Platform, string>>
   aliases?: string[]
 }

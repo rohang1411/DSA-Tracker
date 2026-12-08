@@ -1484,7 +1484,7 @@ input[type='checkbox'] {
   }
 
   .table-row {
-    min-width: 1360px;
+    min-width: var(--row-min, 1360px);
   }
 
   .theme-grid {

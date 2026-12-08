@@ -1,95 +1,31 @@
 import { strFromU8, unzipSync } from 'fflate'
 import { platforms } from './data'
-import { normalizeCompany, normalizeTopic } from './normalizers'
+import { knownCompanies, normalizeCompany, normalizeTopic } from './normalizers'
 import type { ImportedQuestion, Platform, Question } from './types'
 
-type CellValue = {
-  value: string
-  link?: string
+/**
+ * List parsing. Everything here is pure (text/bytes in, questions out) so it can run in the
+ * browser and under Node tests. File and network access live in `github.ts` and `App.tsx`.
+ */
+
+type CellValue = { value: string; link?: string }
+
+export type ParsedList = {
+  questions: ImportedQuestion[]
+  /** Original headers of the source table(s), for showing preserved extra columns. */
+  columns: string[]
 }
 
-const platformLookup = platforms.reduce(
-  (lookup, platform) => ({
-    ...lookup,
-    [normalizeLoose(platform)]: platform,
-    [platform.toLowerCase()]: platform,
-  }),
-  {} as Record<string, Platform>,
-)
-
-const headerAliases: Record<string, string> = {
-  problem: 'title',
-  problems: 'title',
-  problemname: 'title',
-  problemstatement: 'title',
-  question: 'title',
-  questions: 'title',
-  questionname: 'title',
-  title: 'title',
-  name: 'title',
-  url: 'link',
-  urls: 'link',
-  link: 'link',
-  links: 'link',
-  questionlink: 'link',
-  problemlink: 'link',
-  practicelink: 'link',
-  leetcodelink: 'leetcode',
-  gfglink: 'geeksforgeeks',
-  topic: 'tags',
-  topics: 'tags',
-  tag: 'tags',
-  tags: 'tags',
-  category: 'tags',
-  pattern: 'tags',
-  company: 'companies',
-  companies: 'companies',
-  askedin: 'companies',
-  askedby: 'companies',
-  companytag: 'companies',
-  companytags: 'companies',
-  difficulty: 'difficulty',
-  level: 'difficulty',
-  aliases: 'aliases',
-  alias: 'aliases',
-  note: 'ignore',
-  notes: 'ignore',
-  takeaway: 'ignore',
-  takeaways: 'ignore',
-  approach: 'ignore',
-  intuition: 'ignore',
-  explanation: 'ignore',
-  solution: 'ignore',
-  status: 'ignore',
-  done: 'ignore',
-  completed: 'ignore',
-  revision: 'ignore',
-  revise: 'ignore',
-  tc: 'ignore',
-  timecomplexity: 'ignore',
-  sc: 'ignore',
-  spacecomplexity: 'ignore',
-  complexity: 'ignore',
-  comments: 'ignore',
-  remark: 'ignore',
-  remarks: 'ignore',
+export type ParseOptions = {
+  /** Company the whole list belongs to; added to every question's companies. */
+  company?: string
 }
 
-const genericSheetNames = new Set(['sheet1', 'sheet2', 'sheet3', 'questions', 'problems', 'list'])
-const genericWorkbookNames = new Set(['leetcode', 'neetcode', 'striver', 'lovebabbar', 'babbar', 'dsa', 'sheet'])
-const ignoredTitleColumns = new Set([
-  'ignore',
-  'difficulty',
-  'tags',
-  'companies',
-  'aliases',
-  'link',
-  'sheetname',
-])
+// ---------------------------------------------------------------------------------------------
+// Header vocabulary
+// ---------------------------------------------------------------------------------------------
 
-function normalizeLoose(value: string) {
-  return value.trim().toLowerCase().replace(/[^a-z0-9]/g, '')
-}
+const normalizeLoose = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9]/g, '')
 
 export const slugify = (value: string) =>
   value
@@ -99,21 +35,113 @@ export const slugify = (value: string) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
 
-const normalizeHeader = (value: string) => {
-  const normalized = normalizeLoose(value)
-  return headerAliases[normalized] ?? normalized
+const platformLookup = platforms.reduce(
+  (lookup, platform) => ({
+    ...lookup,
+    [normalizeLoose(platform)]: platform,
+  }),
+  {} as Record<string, Platform>,
+)
+
+/** Columns that carry the *author's* working notes. They are kept as extras, never used as the title. */
+const noteColumnPattern = /^(notes?|takeaways?|approach|intuition|explanation|solution|status|done|completed|revision|revise|tc|sc|timecomplexity|spacecomplexity|complexity|comments?|remarks?)$/
+
+const headerAliases: Record<string, string> = {
+  problem: 'title',
+  problems: 'title',
+  problemname: 'title',
+  problemstatement: 'title',
+  problemtitle: 'title',
+  question: 'title',
+  questions: 'title',
+  questionname: 'title',
+  questiontitle: 'title',
+  title: 'title',
+  name: 'title',
+  topic: 'tags',
+  topics: 'tags',
+  tag: 'tags',
+  tags: 'tags',
+  category: 'tags',
+  pattern: 'tags',
+  patterns: 'tags',
+  company: 'companies',
+  companies: 'companies',
+  askedin: 'companies',
+  askedby: 'companies',
+  companytag: 'companies',
+  companytags: 'companies',
+  difficulty: 'difficulty',
+  level: 'difficulty',
+  diff: 'difficulty',
+  aliases: 'aliases',
+  alias: 'aliases',
+  id: 'number',
+  no: 'number',
+  number: 'number',
+  qid: 'number',
+  questionid: 'number',
+  questionno: 'number',
+  questionnumber: 'number',
+  leetcodeid: 'number',
+  freq: 'frequency',
+  frequency: 'frequency',
+  frequencyscore: 'frequency',
+  occurrences: 'frequency',
+  timesasked: 'frequency',
+  acceptance: 'acceptance',
+  acceptancerate: 'acceptance',
+  acceptancepercentage: 'acceptance',
+  acc: 'acceptance',
 }
 
-const normalizeRowKey = (key: string) => {
-  if (key.endsWith('__link')) {
-    return `${normalizeHeader(key.slice(0, -6))}__link`
+/** Maps a raw header to a canonical key. Unknown headers come back as their loose form. */
+const canonicalHeader = (raw: string) => {
+  const loose = normalizeLoose(raw)
+  if (headerAliases[loose]) return headerAliases[loose]
+  if (platformLookup[loose]) return loose
+  if (noteColumnPattern.test(loose)) return loose
+  // "Leetcode Question Link", "Practice URL", "Link (LC)" ...
+  if (/(link|url|href)/.test(loose)) {
+    if (loose.includes('gfg')) return 'geeksforgeeks'
+    const platform = platforms.find((item) => loose.includes(normalizeLoose(item)))
+    return platform ? normalizeLoose(platform) : 'link'
   }
-  return normalizeHeader(key)
+  if (loose.includes('frequen')) return 'frequency'
+  if (loose.includes('accept')) return 'acceptance'
+  if (loose.includes('difficult')) return 'difficulty'
+  if (loose.includes('compan')) return 'companies'
+  if (/(topic|^tags?$)/.test(loose)) return 'tags'
+  if (/(question|problem)/.test(loose) && !/(no|number|id)$/.test(loose)) return 'title'
+  return loose
 }
 
-const platformFromUrl = (url: string): Platform | undefined => {
+const knownKeys = new Set([
+  'title',
+  'link',
+  'tags',
+  'companies',
+  'difficulty',
+  'aliases',
+  'number',
+  'frequency',
+  'acceptance',
+])
+
+const headerScore = (raw: string) => {
+  const key = canonicalHeader(raw)
+  if (knownKeys.has(key) && key !== 'number') return 4
+  if (platformLookup[key]) return 4
+  return 0
+}
+
+// ---------------------------------------------------------------------------------------------
+// Value helpers
+// ---------------------------------------------------------------------------------------------
+
+export const platformFromUrl = (url: string): Platform | undefined => {
   const lower = url.toLowerCase()
-  if (lower.includes('leetcode.com')) return 'LeetCode'
+  if (lower.includes('leetcode.com') || lower.includes('leetcode.cn')) return 'LeetCode'
   if (lower.includes('geeksforgeeks.org')) return 'GeeksForGeeks'
   if (lower.includes('interviewbit.com')) return 'InterviewBit'
   if (lower.includes('codechef.com')) return 'CodeChef'
@@ -124,158 +152,228 @@ const platformFromUrl = (url: string): Platform | undefined => {
   return undefined
 }
 
+/** Canonical form so the same problem reached through different URLs dedupes. */
+export const normalizeUrl = (raw: string) => {
+  const url = raw.trim().replace(/[).,;]+$/, '')
+  const leetcode = url.match(/^https?:\/\/(?:www\.)?leetcode\.com\/problems\/([a-z0-9-]+)/i)
+  return leetcode ? `https://leetcode.com/problems/${leetcode[1].toLowerCase()}/` : url
+}
+
 const urlsFromText = (value: unknown) =>
-  Array.from(String(value ?? '').matchAll(/https?:\/\/[^\s),\]]+/gi)).map((match) =>
-    match[0].replace(/[).,;]+$/, ''),
+  Array.from(String(value ?? '').matchAll(/https?:\/\/[^\s)"'<>\],]+/gi)).map((match) =>
+    normalizeUrl(match[0]),
   )
 
 const cleanTitle = (value: unknown) =>
   String(value ?? '')
-    .replace(/\[([^\]]+)]\((https?:\/\/[^)]+)\)/g, '$1')
+    .replace(/!\[[^\]]*]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)]\((?:https?:\/\/)?[^)]*\)/g, '$1')
+    .replace(/<[^>]+>/g, '')
     .replace(/https?:\/\/\S+/g, '')
-    .replace(/^\s*(?:[-*]|\d+[.)])\s*/, '')
+    .replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '')
+    .replace(/\s+/g, ' ')
     .trim()
 
-const splitTags = (value: unknown) =>
+const splitList = (value: unknown) =>
   String(value ?? '')
-    .split(/[,;/|>]/)
-    .map((tag) => tag.trim())
+    .split(/[,;|]|\s\/\s|\s>\s/)
+    .map((item) => item.trim())
     .filter(Boolean)
 
-const normalizeDifficulty = (value: unknown): Question['difficulty'] => {
-  const lower = String(value ?? '').trim().toLowerCase()
-  if (['easy', 'e'].includes(lower)) return 'Easy'
-  if (['medium', 'med', 'm'].includes(lower)) return 'Medium'
-  if (['hard', 'h'].includes(lower)) return 'Hard'
+export const normalizeDifficulty = (value: unknown): Question['difficulty'] => {
+  const lower = String(value ?? '').trim().toLowerCase().replace(/[^a-z]/g, '')
+  if (['easy', 'e', 'beginner', 'basic', 'school'].includes(lower)) return 'Easy'
+  if (['medium', 'med', 'm', 'intermediate'].includes(lower)) return 'Medium'
+  if (['hard', 'h', 'difficult', 'advanced'].includes(lower)) return 'Hard'
   return 'Unknown'
 }
 
-const looksLikeDifficulty = (value: unknown) => normalizeDifficulty(value) !== 'Unknown'
+const parseNumber = (value: unknown) => {
+  const text = String(value ?? '').trim().replace(/,/g, '').replace(/%$/, '')
+  if (!text || !/^-?\d*\.?\d+(e-?\d+)?$/i.test(text)) return undefined
+  const number = Number(text)
+  return Number.isFinite(number) ? number : undefined
+}
+
+const titleFromSlug = (slug: string) =>
+  slug
+    .split('-')
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ')
+
+const titleFromUrl = (url: string) => {
+  const slug =
+    url.match(/leetcode\.[a-z]+\/problems\/([a-z0-9-]+)/i)?.[1] ??
+    url.match(/neetcode\.io\/problems\/([a-z0-9-]+)/i)?.[1] ??
+    url.match(/geeksforgeeks\.org\/(?:problems\/)?([a-z0-9-]+)/i)?.[1]
+  return slug ? titleFromSlug(slug) : ''
+}
 
 const cellText = (cell: CellValue | undefined) => cell?.value.trim() ?? ''
 
-const toCellRows = (rows: string[][]): CellValue[][] =>
-  rows.map((row) => row.map((value) => ({ value: value.trim() })))
+// ---------------------------------------------------------------------------------------------
+// Tables -> questions
+// ---------------------------------------------------------------------------------------------
 
-const scoreHeaderCell = (value: string) => {
-  const normalized = normalizeHeader(value)
-  if (['title', 'link', 'tags', 'difficulty', 'aliases', 'companies'].includes(normalized)) return 4
-  if (platformLookup[normalized]) return 4
-  if (normalized.includes('question') || normalized.includes('problem')) return 3
-  if (normalized.includes('url') || normalized.includes('link')) return 3
-  return 0
-}
+type Table = { rows: CellValue[][]; section?: string }
 
 const detectHeaderIndex = (rows: CellValue[][]) => {
   let best = { index: -1, score: 0 }
   rows.slice(0, 30).forEach((row, index) => {
-    const score = row.reduce((sum, cell) => sum + scoreHeaderCell(cellText(cell)), 0)
+    // A header row is mostly short text cells; skip rows that contain URLs.
+    if (row.some((cell) => /^https?:\/\//.test(cellText(cell)))) return
+    const score = row.reduce((sum, cell) => sum + headerScore(cellText(cell)), 0)
     if (score > best.score) best = { index, score }
   })
   return best.score >= 4 ? best.index : -1
 }
 
-const rowsToObjects = (rows: CellValue[][], sheetName?: string): Record<string, unknown>[] => {
-  const headerIndex = detectHeaderIndex(rows)
-  const headerRow = headerIndex >= 0 ? rows[headerIndex] : []
-  const dataRows = headerIndex >= 0 ? rows.slice(headerIndex + 1) : rows
-  const maxColumns = Math.max(...rows.map((row) => row.length), 0)
-  const headers = Array.from({ length: maxColumns }, (_, index) => {
-    const header = cellText(headerRow[index])
-    return header || `column${index + 1}`
-  })
+type RawRow = Record<string, CellValue>
 
-  return dataRows
+const tableToRows = (table: Table) => {
+  const headerIndex = detectHeaderIndex(table.rows)
+  const width = Math.max(...table.rows.map((row) => row.length), 0)
+  const headers = Array.from({ length: width }, (_, index) =>
+    headerIndex >= 0 ? cellText(table.rows[headerIndex]?.[index]) : '',
+  )
+  const dataRows = headerIndex >= 0 ? table.rows.slice(headerIndex + 1) : table.rows
+  const rows = dataRows
     .filter((row) => row.some((cell) => cellText(cell) || cell?.link))
     .map((row) => {
-      const object: Record<string, unknown> = { __sheetName: sheetName }
+      const raw: RawRow = {}
       headers.forEach((header, index) => {
         const cell = row[index]
-        const key = header || `column${index + 1}`
-        object[key] = cell?.value ?? ''
-        if (cell?.link) object[`${key}__link`] = cell.link
+        if (!cell || (!cell.value.trim() && !cell.link)) return
+        // Unnamed columns keep a positional name so they still take part in inference.
+        raw[header || `column${index + 1}`] = cell
       })
-      return object
+      return raw
     })
+  return { headers: headers.filter(Boolean), rows, hasHeader: headerIndex >= 0 }
 }
 
-const inferTitle = (normalized: Record<string, unknown>) => {
-  const explicit = cleanTitle(normalized.title)
-  if (explicit) return explicit
+const reservedColumn = /^column\d+$/
 
-  const titleLike = Object.entries(normalized).find(([key, value]) => {
-    const text = cleanTitle(value)
-    if (/notes?|takeaways?|approach|revision|complexity|status|solution|intuition|comment|remark/.test(key)) {
-      return false
-    }
-    return /(?:question|problem|title|name)/.test(key) && !key.endsWith('__link') && text
-  })?.[1]
-  if (titleLike) return titleLike
+const rowToQuestion = (raw: RawRow, section: string | undefined, options: ParseOptions) => {
+  const byKey = new Map<string, { header: string; cell: CellValue }[]>()
+  Object.entries(raw).forEach(([header, cell]) => {
+    const key = canonicalHeader(header)
+    byKey.set(key, [...(byKey.get(key) ?? []), { header, cell }])
+  })
+  const first = (key: string) => byKey.get(key)?.[0]?.cell
 
-  return Object.entries(normalized)
-    .filter(([key, value]) => {
-      const text = cleanTitle(value)
-      if (!text || key.endsWith('__link')) return false
-      if (ignoredTitleColumns.has(key)) return false
-      if (/notes?|takeaways?|approach|revision|complexity|status|solution|intuition|comment|remark/.test(key)) {
-        return false
-      }
-      if (looksLikeDifficulty(text) || urlsFromText(text).length) return false
-      if (/^\d+$/.test(text)) return false
-      return text.length >= 3 && text.length <= 160
+  // Links: every URL in the row, mapped to a platform; cell hyperlinks count too.
+  const links: Partial<Record<Platform, string>> = {}
+  let primaryLink: string | undefined
+  Object.entries(raw).forEach(([header, cell]) => {
+    const key = canonicalHeader(header)
+    if (noteColumnPattern.test(key) && !platformLookup[key]) return
+    const urls = [...urlsFromText(cell.link), ...urlsFromText(cell.value)]
+    urls.forEach((url) => {
+      const platform = platformLookup[key] ?? platformFromUrl(url)
+      if (platform) links[platform] ??= url
+      else primaryLink ??= url
     })
-    .sort(([, first], [, second]) => cleanTitle(second).length - cleanTitle(first).length)[0]?.[1]
+  })
+
+  // Title: explicit title column, else the best text cell.
+  let title = cleanTitle(first('title')?.value)
+  if (!title) {
+    const candidate = Object.entries(raw)
+      .filter(([header, cell]) => {
+        const key = canonicalHeader(header)
+        if (knownKeys.has(key) || platformLookup[key] || noteColumnPattern.test(key)) return false
+        const text = cleanTitle(cell.value)
+        return Boolean(text) && !/^[\d.%,\s-]+$/.test(text) && normalizeDifficulty(text) === 'Unknown' && text.length >= 3 && text.length <= 160
+      })
+      .sort(([, a], [, b]) => cleanTitle(b.value).length - cleanTitle(a.value).length)[0]
+    title = candidate ? cleanTitle(candidate[1].value) : ''
+  }
+  if (!title) {
+    const url = Object.values(links)[0] ?? primaryLink
+    title = url ? titleFromUrl(url) : ''
+  }
+  if (!title) return null
+
+  // A hyperlink attached to the title cell is the question link.
+  const titleCell = first('title')
+  const titleLinks = [...urlsFromText(titleCell?.link), ...urlsFromText(titleCell?.value)]
+  titleLinks.forEach((url) => {
+    const platform = platformFromUrl(url)
+    if (platform) links[platform] ??= url
+  })
+
+  const difficultyCell = first('difficulty')?.value
+  let difficulty = normalizeDifficulty(difficultyCell)
+  if (difficulty === 'Unknown') {
+    difficulty = normalizeDifficulty(
+      Object.values(raw).find((cell) => normalizeDifficulty(cell.value) !== 'Unknown')?.value,
+    )
+  }
+
+  const tags = [
+    ...splitList(byKey.get('tags')?.map((item) => item.cell.value).join(',')),
+    ...(section ? [section] : []),
+  ]
+    .map(normalizeTopic)
+    .filter(Boolean)
+
+  const companies = [
+    ...splitList(byKey.get('companies')?.map((item) => item.cell.value).join(',')),
+    ...(options.company ? [options.company] : []),
+  ]
+    .map(normalizeCompany)
+    .filter(Boolean)
+
+  const extra: Record<string, string> = {}
+  Object.entries(raw).forEach(([header, cell]) => {
+    const key = canonicalHeader(header)
+    if (['title', 'tags', 'companies', 'difficulty', 'aliases', 'link', 'frequency', 'acceptance'].includes(key)) return
+    if (platformLookup[key]) return
+    if (reservedColumn.test(header)) return
+    const value = cell.value.trim() || cell.link || ''
+    if (value) extra[header] = value
+  })
+
+  if (primaryLink && !Object.keys(links).length) extra.Link = primaryLink
+
+  return {
+    title,
+    difficulty,
+    tags,
+    companies,
+    links,
+    aliases: splitList(first('aliases')?.value),
+    frequency: parseNumber(first('frequency')?.value),
+    acceptance: parseNumber(first('acceptance')?.value),
+    section,
+    extra: Object.keys(extra).length ? extra : undefined,
+  } satisfies ImportedQuestion
 }
 
-const fromRows = (rows: Record<string, unknown>[]): ImportedQuestion[] =>
-  rows
-    .map((row) => {
-      const normalized = Object.fromEntries(
-        Object.entries(row).map(([key, value]) => [normalizeRowKey(key), value]),
-      )
-      const links: Partial<Record<Platform, string>> = {}
-
-      Object.entries(normalized).forEach(([key, value]) => {
-        const urls = [...urlsFromText(value), ...urlsFromText(normalized[`${key}__link`])]
-        urls.forEach((url) => {
-          const mapped = platformLookup[key] ?? platformFromUrl(url)
-          if (mapped) links[mapped] = url
-        })
-      })
-
-      platforms.forEach((platform) => {
-        const direct = normalized[normalizeHeader(platform)]
-        const directLink = normalized[`${normalizeHeader(platform)}__link`]
-        const url = urlsFromText(direct)[0] ?? urlsFromText(directLink)[0]
-        if (url) links[platform] = url
-      })
-
-      const title = cleanTitle(inferTitle(normalized))
-      if (!title) return null
-
-      const sheetName = String(normalized.sheetname ?? '').trim()
-      const sheetCompany =
-        sheetName &&
-        !genericSheetNames.has(normalizeLoose(sheetName)) &&
-        !genericWorkbookNames.has(normalizeLoose(sheetName))
-          ? [sheetName]
-          : []
-
-      return {
-        title,
-        difficulty:
-          normalizeDifficulty(normalized.difficulty) === 'Unknown'
-            ? normalizeDifficulty(Object.values(normalized).find(looksLikeDifficulty))
-            : normalizeDifficulty(normalized.difficulty),
-        tags: splitTags(normalized.tags).map(normalizeTopic).filter(Boolean),
-        companies: [...splitTags(normalized.companies), ...sheetCompany].map(normalizeCompany).filter(Boolean),
-        links,
-        aliases: splitTags(normalized.aliases),
-      }
+const tablesToList = (tables: Table[], options: ParseOptions): ParsedList => {
+  const questions: ImportedQuestion[] = []
+  const columns: string[] = []
+  tables.forEach((table) => {
+    const { headers, rows } = tableToRows(table)
+    headers.forEach((header) => {
+      const key = canonicalHeader(header)
+      if (!columns.includes(header) && !['title'].includes(key)) columns.push(header)
     })
-    .filter(Boolean) as ImportedQuestion[]
+    rows.forEach((row) => {
+      const question = rowToQuestion(row, table.section, options)
+      if (question) questions.push(question)
+    })
+  })
+  return { questions, columns }
+}
 
-const parseDelimited = (text: string, delimiter: ',' | '\t') => {
+// ---------------------------------------------------------------------------------------------
+// CSV / TSV
+// ---------------------------------------------------------------------------------------------
+
+export const parseDelimited = (text: string, delimiter: string) => {
   const rows: string[][] = []
   let current = ''
   let row: string[] = []
@@ -288,26 +386,20 @@ const parseDelimited = (text: string, delimiter: ',' | '\t') => {
     if (char === '"' && quoted && next === '"') {
       current += '"'
       index += 1
-      continue
-    }
-    if (char === '"') {
+    } else if (char === '"') {
       quoted = !quoted
-      continue
-    }
-    if (char === delimiter && !quoted) {
+    } else if (char === delimiter && !quoted) {
       row.push(current)
       current = ''
-      continue
-    }
-    if ((char === '\n' || char === '\r') && !quoted) {
+    } else if ((char === '\n' || char === '\r') && !quoted) {
       if (char === '\r' && next === '\n') index += 1
       row.push(current)
       rows.push(row)
       current = ''
       row = []
-      continue
+    } else {
+      current += char
     }
-    current += char
   }
 
   row.push(current)
@@ -315,40 +407,173 @@ const parseDelimited = (text: string, delimiter: ',' | '\t') => {
   return rows.filter((item) => item.some((cell) => cell.trim()))
 }
 
-const parseMarkdown = (text: string): ImportedQuestion[] => {
-  const rows: Record<string, unknown>[] = []
-  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+const sniffDelimiter = (text: string) => {
+  const sample = text.split(/\r?\n/).slice(0, 5).join('\n')
+  const best = [',', '\t', ';', '|']
+    .map((delimiter) => ({ delimiter, count: sample.split(delimiter).length - 1 }))
+    .sort((a, b) => b.count - a.count)[0]
+  return best.count > 0 ? best.delimiter : ','
+}
 
-  for (const line of lines) {
-    if (line.includes('|')) {
-      const cells = line
-        .split('|')
-        .map((cell) => cell.trim())
-        .filter(Boolean)
+const parseCsv = (text: string, options: ParseOptions, delimiter?: string) => {
+  const rows = parseDelimited(text, delimiter ?? sniffDelimiter(text)).map((row) =>
+    row.map((value) => ({ value: value.trim() })),
+  )
+  return tablesToList([{ rows }], options)
+}
 
-      if (cells.length >= 2 && !cells.every((cell) => /^-+$/.test(cell))) {
-        rows.push({
-          title: cells[0].replace(/^\d+\.?\s*/, ''),
-          difficulty: cells[1],
-          tags: cells[2],
-          link: cells[3],
-        })
-      }
+// ---------------------------------------------------------------------------------------------
+// Markdown
+// ---------------------------------------------------------------------------------------------
+
+const separatorLine = /^[\s|:-]*-[\s|:-]*$/
+
+const splitTableLine = (line: string) => {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '')
+  // Split on pipes that are not escaped and not inside a [text](url) group.
+  const cells: string[] = []
+  let current = ''
+  let depth = 0
+  for (let index = 0; index < trimmed.length; index += 1) {
+    const char = trimmed[index]
+    if (char === '\\' && trimmed[index + 1] === '|') {
+      current += '|'
+      index += 1
+    } else if (char === '(' || char === '[') {
+      depth += 1
+      current += char
+    } else if (char === ')' || char === ']') {
+      depth = Math.max(0, depth - 1)
+      current += char
+    } else if (char === '|' && depth === 0) {
+      cells.push(current)
+      current = ''
+    } else {
+      current += char
+    }
+  }
+  cells.push(current)
+  return cells
+}
+
+/** Turns markdown/HTML cell text into a value plus its first hyperlink. */
+const markdownCell = (text: string): CellValue => {
+  const trimmed = text.trim()
+  const mdLink = trimmed.match(/\[([^\]]*)]\(\s*<?([^)\s>]+)>?[^)]*\)/)
+  const htmlLink = trimmed.match(/<a\s[^>]*href=["']([^"']+)["'][^>]*>(.*?)<\/a>/i)
+  const link = mdLink?.[2] ?? htmlLink?.[1]
+  return { value: trimmed, link: link && /^https?:\/\//.test(link) ? link : undefined }
+}
+
+const difficultyFromLine = (line: string) => {
+  if (/🟢|\beasy\b/i.test(line)) return 'Easy'
+  if (/🟡|🟠|\bmedium\b/i.test(line)) return 'Medium'
+  if (/🔴|\bhard\b/i.test(line)) return 'Hard'
+  return ''
+}
+
+const trailingDifficulty = /\s*[-–—:|([]*\s*(?:🟢|🟡|🟠|🔴|easy|medium|hard)\s*[)\]]*\s*$/i
+
+const parseMarkdown = (text: string, options: ParseOptions): ParsedList => {
+  const lines = text.split(/\r?\n/)
+  const tables: Table[] = []
+  let bullets: CellValue[][] = []
+  let section: string | undefined
+  let bulletSection: string | undefined
+  let index = 0
+
+  const flushBullets = () => {
+    if (bullets.length) {
+      tables.push({ rows: [[{ value: 'Title' }, { value: 'Difficulty' }], ...bullets], section: bulletSection })
+    }
+    bullets = []
+  }
+
+  while (index < lines.length) {
+    const line = lines[index]
+    const heading = line.match(/^#{1,6}\s+(.*?)\s*#*\s*$/)
+    if (heading) {
+      flushBullets()
+      section = cleanTitle(heading[1]) || undefined
+      index += 1
       continue
     }
 
-    const markdownLink = line.match(/\[([^\]]+)]\((https?:\/\/[^)]+)\)/)
-    const plainUrl = line.match(/(https?:\/\/\S+)/)
-    const title = markdownLink?.[1] ?? line.replace(/^[-*]\s*/, '').replace(/https?:\/\/\S+/, '').trim()
-    const url = markdownLink?.[2] ?? plainUrl?.[1]
+    if (line.includes('|') && separatorLine.test(lines[index + 1] ?? '')) {
+      flushBullets()
+      const rows: CellValue[][] = [splitTableLine(line).map(markdownCell)]
+      index += 2
+      while (index < lines.length && lines[index].includes('|') && lines[index].trim()) {
+        rows.push(splitTableLine(lines[index]).map(markdownCell))
+        index += 1
+      }
+      tables.push({ rows, section })
+      continue
+    }
 
-    if (title) {
-      rows.push({ title: title.replace(/^\d+\.?\s*/, ''), link: url })
+    // "- [Two Sum](https://leetcode.com/problems/two-sum/) - Easy" and numbered variants.
+    const item = line.match(/^\s*(?:[-*+]|\d+[.)])\s+(.*)$/)
+    if (item && /https?:\/\//.test(item[1])) {
+      if (bulletSection !== section) flushBullets()
+      bulletSection = section
+      const cell = markdownCell(item[1])
+      bullets.push([
+        { value: cleanTitle(item[1]).replace(trailingDifficulty, ''), link: cell.link ?? urlsFromText(item[1])[0] },
+        { value: difficultyFromLine(item[1]) },
+      ])
+    }
+    index += 1
+  }
+  flushBullets()
+
+  return tablesToList(tables, options)
+}
+
+// ---------------------------------------------------------------------------------------------
+// JSON
+// ---------------------------------------------------------------------------------------------
+
+const objectRows = (items: unknown[]): CellValue[][] => {
+  const objects = items.filter(
+    (item): item is Record<string, unknown> => typeof item === 'object' && item !== null && !Array.isArray(item),
+  )
+  const headers = Array.from(new Set(objects.flatMap((item) => Object.keys(item))))
+  const toCell = (value: unknown): CellValue => ({
+    value: Array.isArray(value) ? value.join(', ') : typeof value === 'object' && value ? JSON.stringify(value) : String(value ?? ''),
+  })
+  return [headers.map((header) => ({ value: header })), ...objects.map((item) => headers.map((header) => toCell(item[header])))]
+}
+
+const parseJson = (text: string, options: ParseOptions): ParsedList => {
+  const parsed: unknown = JSON.parse(text)
+  const tables: Table[] = []
+
+  const visit = (node: unknown, section: string | undefined, depth: number) => {
+    if (Array.isArray(node)) {
+      if (node.length && node.every((item) => typeof item === 'string')) {
+        const rows = (node as string[]).map((value) => [markdownCell(value)])
+        tables.push({ rows: [[{ value: 'Title' }], ...rows], section })
+      } else if (node.some((item) => typeof item === 'object' && item)) {
+        tables.push({ rows: objectRows(node), section })
+      }
+      return
+    }
+    if (node && typeof node === 'object' && depth < 3) {
+      Object.entries(node as Record<string, unknown>).forEach(([key, value]) => {
+        if (Array.isArray(value) || (value && typeof value === 'object')) {
+          const isWrapper = /^(questions?|problems?|data|items|list|results)$/i.test(key)
+          visit(value, isWrapper ? section : key, depth + 1)
+        }
+      })
     }
   }
-
-  return fromRows(rows)
+  visit(parsed, undefined, 0)
+  return tablesToList(tables, options)
 }
+
+// ---------------------------------------------------------------------------------------------
+// XLSX
+// ---------------------------------------------------------------------------------------------
 
 const parseXml = (xml: string) => new DOMParser().parseFromString(xml, 'application/xml')
 
@@ -356,10 +581,9 @@ const zipText = (zip: Record<string, Uint8Array>, path: string) =>
   zip[path] ? strFromU8(zip[path]) : ''
 
 const relationshipMap = (xml: string) => {
-  if (!xml) return new Map<string, string>()
-  const document = parseXml(xml)
   const map = new Map<string, string>()
-  Array.from(document.getElementsByTagName('Relationship')).forEach((node) => {
+  if (!xml) return map
+  Array.from(parseXml(xml).getElementsByTagName('Relationship')).forEach((node) => {
     const id = node.getAttribute('Id')
     const target = node.getAttribute('Target')
     if (id && target) map.set(id, target)
@@ -369,18 +593,19 @@ const relationshipMap = (xml: string) => {
 
 const sharedStrings = (xml: string) => {
   if (!xml) return []
-  const document = parseXml(xml)
-  return Array.from(document.getElementsByTagName('si')).map((item) =>
+  return Array.from(parseXml(xml).getElementsByTagName('si')).map((item) =>
     Array.from(item.getElementsByTagName('t'))
       .map((text) => text.textContent ?? '')
       .join(''),
   )
 }
 
-const columnIndex = (reference: string) => {
-  const letters = reference.replace(/[^A-Z]/gi, '').toUpperCase()
-  return letters.split('').reduce((total, letter) => total * 26 + letter.charCodeAt(0) - 64, 0) - 1
-}
+const columnIndex = (reference: string) =>
+  reference
+    .replace(/[^A-Z]/gi, '')
+    .toUpperCase()
+    .split('')
+    .reduce((total, letter) => total * 26 + letter.charCodeAt(0) - 64, 0) - 1
 
 const cellPosition = (reference: string) => ({
   column: columnIndex(reference),
@@ -395,13 +620,9 @@ const rangeContains = (range: string, reference: string) => {
   return cell.column >= from.column && cell.column <= to.column && cell.row >= from.row && cell.row <= to.row
 }
 
-const sheetRows = (
-  xml: string,
-  strings: string[],
-  links: Map<string, string>,
-): CellValue[][] => {
+const sheetRows = (xml: string, strings: string[], links: Map<string, string>): CellValue[][] => {
   const document = parseXml(xml)
-  const hyperlinkByReference = Array.from(document.getElementsByTagName('hyperlink')).map((node) => ({
+  const hyperlinks = Array.from(document.getElementsByTagName('hyperlink')).map((node) => ({
     ref: node.getAttribute('ref') ?? '',
     link: links.get(node.getAttribute('r:id') ?? '') ?? node.getAttribute('location') ?? undefined,
   }))
@@ -411,67 +632,81 @@ const sheetRows = (
     Array.from(rowNode.getElementsByTagName('c')).forEach((cellNode) => {
       const reference = cellNode.getAttribute('r') ?? ''
       const type = cellNode.getAttribute('t')
-      const valueNode = cellNode.getElementsByTagName('v')[0]
-      const inlineText = cellNode.getElementsByTagName('t')[0]?.textContent ?? ''
-      const formula = cellNode.getElementsByTagName('f')[0]?.textContent ?? ''
-      const raw = valueNode?.textContent ?? inlineText
+      const raw = cellNode.getElementsByTagName('v')[0]?.textContent ?? cellNode.getElementsByTagName('t')[0]?.textContent ?? ''
       const value = type === 's' ? strings[Number(raw)] ?? '' : raw
-      const formulaLink = formula.match(/HYPERLINK\("([^"]+)"/i)?.[1]
+      const formula = cellNode.getElementsByTagName('f')[0]?.textContent ?? ''
       const link =
-        formulaLink ??
-        hyperlinkByReference.find((item) => item.link && rangeContains(item.ref, reference))?.link
-
+        formula.match(/HYPERLINK\("([^"]+)"/i)?.[1] ??
+        hyperlinks.find((item) => item.link && rangeContains(item.ref, reference))?.link
       row[columnIndex(reference)] = { value, link }
     })
-    return row
+    // Sparse arrays from skipped columns become empty cells.
+    return Array.from(row, (cell) => cell ?? { value: '' })
   })
 }
 
 const normalizeTarget = (target: string) =>
   `xl/${target.replace(/^\/?xl\//, '').replace(/^\//, '')}`.replace(/\/\.\//g, '/')
 
-const parseXlsx = async (file: File) => {
-  const zip = unzipSync(new Uint8Array(await file.arrayBuffer()))
+export const parseXlsx = (buffer: ArrayBuffer, options: ParseOptions = {}): ParsedList => {
+  const zip = unzipSync(new Uint8Array(buffer))
   const workbook = parseXml(zipText(zip, 'xl/workbook.xml'))
   const workbookRels = relationshipMap(zipText(zip, 'xl/_rels/workbook.xml.rels'))
   const strings = sharedStrings(zipText(zip, 'xl/sharedStrings.xml'))
+  const sheets = Array.from(workbook.getElementsByTagName('sheet'))
+  const genericSheet = /^(sheet\d*|questions?|problems?|list|data)$/i
 
-  return Array.from(workbook.getElementsByTagName('sheet')).flatMap((sheet) => {
+  const tables = sheets.map((sheet): Table => {
     const name = sheet.getAttribute('name') ?? 'Sheet'
-    const relId = sheet.getAttribute('r:id') ?? ''
-    const path = normalizeTarget(workbookRels.get(relId) ?? '')
+    const path = normalizeTarget(workbookRels.get(sheet.getAttribute('r:id') ?? '') ?? '')
     const relPath = path.replace('worksheets/', 'worksheets/_rels/').replace(/\.xml$/, '.xml.rels')
     const rows = sheetRows(zipText(zip, path), strings, relationshipMap(zipText(zip, relPath)))
-    return rowsToObjects(rows, name)
+    // With several tabs, the tab name is usually the topic (or company).
+    const useName = sheets.length > 1 && !genericSheet.test(name)
+    return { rows, section: useName ? name : undefined }
   })
+  return tablesToList(tables, options)
 }
 
-export const parseImportFile = async (file: File): Promise<ImportedQuestion[]> => {
-  const extension = file.name.split('.').pop()?.toLowerCase()
+// ---------------------------------------------------------------------------------------------
+// Entry points
+// ---------------------------------------------------------------------------------------------
 
-  if (extension === 'json') {
-    const text = await file.text()
-    const parsed = JSON.parse(text)
-    return fromRows(Array.isArray(parsed) ? parsed : parsed.questions ?? [])
+const stripBom = (text: string) => text.replace(/^﻿/, '')
+
+const looksLikeMarkdown = (text: string) =>
+  /^#{1,6}\s/m.test(text) || /^\s*\|.*\|\s*$/m.test(text) || /^\s*(?:[-*+]|\d+[.)])\s+.*\]\(/m.test(text)
+
+/** Parses text content. `fileName` decides the format; unknown extensions are sniffed. */
+export const parseListText = (rawText: string, fileName: string, options: ParseOptions = {}): ParsedList => {
+  const text = stripBom(rawText)
+  const extension = fileName.split('.').pop()?.toLowerCase()
+
+  const known = extension && /^(csv|tsv|md|markdown|json)$/.test(extension)
+  if (extension === 'json' || (!known && /^\s*[[{]/.test(text))) return parseJson(text, options)
+  if (extension === 'tsv') return parseCsv(text, options, '\t')
+  if (extension === 'csv') return parseCsv(text, options)
+  if (extension === 'md' || extension === 'markdown' || looksLikeMarkdown(text)) {
+    const markdown = parseMarkdown(text, options)
+    if (markdown.questions.length || extension === 'md' || extension === 'markdown') return markdown
   }
+  return parseCsv(text, options)
+}
 
-  if (extension === 'md' || extension === 'markdown') {
-    return parseMarkdown(await file.text())
+export const isXlsxName = (name: string) => /\.xlsx$/i.test(name)
+
+export const parseImportFile = async (file: File, options: ParseOptions = {}): Promise<ParsedList> => {
+  if (isXlsxName(file.name)) return parseXlsx(await file.arrayBuffer(), options)
+  if (!/\.(csv|tsv|json|md|markdown|txt)$/i.test(file.name)) {
+    throw new Error('Unsupported file type. Use XLSX, CSV, TSV, JSON, or Markdown.')
   }
-
-  if (extension === 'csv' || extension === 'tsv') {
-    const rows = parseDelimited(await file.text(), extension === 'tsv' ? '\t' : ',')
-    return fromRows(rowsToObjects(toCellRows(rows), file.name.replace(/\.[^.]+$/, '')))
-  }
-
-  if (extension === 'xlsx') {
-    return fromRows(await parseXlsx(file))
-  }
-
-  throw new Error('Unsupported file type. Use XLSX, CSV, TSV, JSON, or Markdown.')
+  return parseListText(await file.text(), file.name, options)
 }
 
 export const canonicalQuestionId = (question: ImportedQuestion) => {
-  const leetcodeSlug = question.links?.LeetCode?.match(/problems\/([^/]+)/)?.[1]
+  const leetcodeSlug = question.links?.LeetCode?.match(/problems\/([^/?#]+)/)?.[1]
   return slugify(leetcodeSlug ?? question.title)
 }
+
+/** True when the string is (or contains) a company we have a canonical spelling for. */
+export const isKnownCompany = (value: string) => knownCompanies.has(normalizeCompany(value).toLowerCase())

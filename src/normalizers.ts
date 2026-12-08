@@ -20,6 +20,42 @@ const companyMap: Record<string, string> = {
   apple: 'Apple',
   atlassian: 'Atlassian',
   bloomberg: 'Bloomberg',
+  citadel: 'Citadel',
+  coinbase: 'Coinbase',
+  databricks: 'Databricks',
+  dropbox: 'Dropbox',
+  ebay: 'eBay',
+  expedia: 'Expedia',
+  flipkart: 'Flipkart',
+  infosys: 'Infosys',
+  lyft: 'Lyft',
+  'morgan stanley': 'Morgan Stanley',
+  pinterest: 'Pinterest',
+  qualcomm: 'Qualcomm',
+  robinhood: 'Robinhood',
+  samsung: 'Samsung',
+  shopify: 'Shopify',
+  snap: 'Snap',
+  spotify: 'Spotify',
+  swiggy: 'Swiggy',
+  tesla: 'Tesla',
+  twitter: 'Twitter',
+  vmware: 'VMware',
+  yahoo: 'Yahoo',
+  zoom: 'Zoom',
+  zomato: 'Zomato',
+  bytedance: 'ByteDance',
+  cisco: 'Cisco',
+  goldmansachs: 'Goldman Sachs',
+  'goldman sachs': 'Goldman Sachs',
+  ibm: 'IBM',
+  intuit: 'Intuit',
+  jpmorgan: 'JPMorgan',
+  nvidia: 'NVIDIA',
+  paypal: 'PayPal',
+  stripe: 'Stripe',
+  walmart: 'Walmart',
+  'walmart labs': 'Walmart Labs',
   doordash: 'DoorDash',
   facebook: 'Meta',
   google: 'Google',
@@ -111,7 +147,16 @@ export const normalizeTopic = (value: string) => {
 export const normalizeCompany = (value: string) => {
   const normalized = normalizeSpaces(value)
   if (!normalized) return ''
-  return companyMap[normalized.toLowerCase()] ?? normalizeTopic(normalized)
+  const mapped = companyMap[normalized.toLowerCase()]
+  if (mapped) return mapped
+  // Keep deliberate casing ("AQR Capital", "McKinsey"); otherwise title-case.
+  if (/[A-Z]/.test(normalized) && normalized !== normalized.toUpperCase()) return normalized
+  if (normalized === normalized.toUpperCase() && normalized.length <= 5) return normalized
+  return normalized
+    .toLowerCase()
+    .split(' ')
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ')
 }
 
 export const normalizeQuestionMetadata = (question: Question): Question => {

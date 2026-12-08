@@ -1,238 +1,131 @@
-# DSA Tracker Project Context
+# DSA Tracker: project context
+
+Read this first. It is the map of the project: what it does, where things live, how data flows, and the decisions behind them. `AGENTS.md` has the short working rules for coding agents.
 
 ## What this project is
 
-DSA Tracker is a local-first web application for tracking solved data structures and algorithms questions across many overlapping preparation lists. It is designed for people practicing from lists such as NeetCode 150, NeetCode 250, Striver 79, Striver A2Z, Love Babbar DSA Sheet, and personal custom lists.
+A local-first web app for tracking DSA practice. The main flow is company-first: open a company (for example Amazon), see every list you have for it (different GitHub repos, time windows, versions), open one list as a sheet, and track per question: done, solve count, confidence, "redo", notes, favorite.
 
-The central product idea is simple: a question should have one shared progress record even when it appears in many lists. If the user marks "Two Sum" done in NeetCode 150, it should also appear done in Striver A2Z, All Questions, Favorites, and every future imported list that resolves to the same question.
+Progress belongs to the **question**, not to a list. Mark "Two Sum" done in one Amazon list and it is done in every other list, company, and custom list that contains it.
 
-## Main use cases
+## Site map
 
-- Track solved questions across multiple curated lists.
-- Import lists from XLSX, CSV, TSV, JSON, and Markdown files.
-- Create custom practice lists directly in the app.
-- Add one-off questions manually while preserving the global synced progress model.
-- Store multiple platform links per question, including LeetCode, GeeksForGeeks, InterviewBit, CodeChef, Codeforces, HackerRank, HackerEarth, and NeetCode.
-- Browse company-wise question lists from imported company metadata.
-- Normalize imported topic and company names so filters stay consistent.
-- Enable or disable which platforms are shown in the question table.
-- Mark favorites and browse them as a generated list.
-- Track completion status, solve count, confidence, notes, and recent activity.
-- Persist settings and tracker data in the browser with no backend required.
+The app is a single page with hash routes (`#/...`), so it works on localhost and on GitHub Pages with no server rewrites. Routing lives in `src/App.tsx` (`useRoute`, `parseRoute`).
 
-## Current feature set
+| Route | Screen | Component | What it shows |
+| --- | --- | --- | --- |
+| `#/` | Dashboard | `Dashboard` in `src/App.tsx` + `ListSheet` | Totals, charts, recent solves, top companies, then the All Questions sheet. Shows the import panel when empty. |
+| `#/companies` | Companies index | `CompaniesView` in `src/components/CompanyViews.tsx` | Import panel (GitHub URL or file), company cards, search and sort. |
+| `#/company/<slug>` | Company page | `CompanyView` | The company's lists as cards. Sort by recently updated (default), recently imported, most questions, most left to do, most complete, name. Filter by time window and source repo. Includes a virtual "All <company> questions" card. |
+| `#/list/<id>` | List sheet | `ListSheet` in `src/components/ListSheet.tsx` | The tracking table: filters (status, difficulty, topic, confidence, top N), sort (source order, frequency, acceptance, name, ...), source strip with upstream date and "Refresh from source", details drawer with preserved source columns. Also used for custom lists, Favorites, and `company-all:<slug>`. |
+| `#/settings` | Settings | `SettingsView` in `src/App.tsx` | Theme, table columns, platforms, GitHub sync, progress file export/import, Google Sheets backup, full backup, reset. |
 
-- Dashboard with global solved count, total solve count, high-confidence count, list count, pie charts, company-wise list access, and recently solved questions.
-- Sidebar with all lists and per-list progress.
-- Synced done state across every list by using a shared per-question progress record.
-- Separate `done` and `doneCount` fields.
-- Confidence options:
-  - Low
-  - Medium
-  - Confident
-  - Can write with my eyes closed
-- Favorites tracked per question and exposed through the Favorites list.
-- Import support:
-  - `.xlsx`
-  - `.csv`
-  - `.tsv`
-  - `.json`
-  - `.md`
-  - `.markdown`
-- Supported import column names include variants such as `title`, `problem`, `problems`, `problem name`, `question`, `questions`, `question name`, `name`, `difficulty`, `level`, `tags`, `topic`, `category`, `aliases`, links, and platform-specific columns.
-- Markdown import supports table-like rows and simple Markdown links.
-- XLSX import scans every sheet, detects likely header rows, maps common column synonyms, uses sheet names as topic hints, and reads hyperlink relationships from question-title cells.
-- Settings page for theme, platform visibility, list behavior, table columns, compact density, export, and reset.
-- Settings toggles for difficulty, topic, and notes columns.
-- Multiple themes with matching typography: Claude beige, black, hacker terminal, minimal, and system.
-- Local JSON export for backups.
+Navigation chrome: sidebar (Dashboard, Companies, your top companies, custom lists, create list, Settings) and breadcrumbs on company and list pages.
 
-## Technical architecture
+## Source map
 
-The project is a Vite React TypeScript app.
-
-Important files:
-
-- `src/App.tsx`: Main app shell, dashboard, list table, import flow, custom list creation, settings, and state mutation handlers.
-- `src/types.ts`: Domain model types.
-- `src/data.ts`: Supported platforms, confidence levels, default settings, seed questions, seed lists, and initial state creation.
-- `src/importers.ts`: XLSX, CSV, TSV, JSON, and Markdown parsing plus question identity helpers.
-- `src/storage.ts`: Local storage load, save, and reset helpers.
-- `src/App.css`: Application layout and component styling.
-- `src/index.css`: Global theme tokens and base browser styling.
+```
+src/
+  main.tsx              React entry
+  App.tsx               App shell, routing, all state mutations, sync orchestration, Dashboard, Settings, toast
+  types.ts              Domain types (Question, QuestionList, ListEntry, Progress, Settings, TrackerState, ...)
+  data.ts               Platforms, confidence levels, default settings, empty initial state
+  importers.ts          Pure list parsing: CSV/TSV/Markdown/JSON/XLSX -> ImportedQuestion[]
+  github.ts             GitHub URL parsing, repo scan, raw file download, upstream date, path -> company/period
+  tracker.ts            Pure state transforms: importList, addQuestion, company summaries
+  sync.ts               SyncBundle build/merge/union, file export/import, private-repo sync over the GitHub contents API
+  sheetsSync.ts         Legacy write-only Google Sheets export
+  storage.ts            Split localStorage persistence, migration, GitHub token storage
+  normalizers.ts        Topic and company name normalisation
+  ui.ts                 Shared UI helpers (dates, platform icons, ranks)
+  components/
+    ImportPanel.tsx     GitHub URL scan/pick/import + file upload
+    CompanyViews.tsx    CompaniesView and CompanyView
+    ListSheet.tsx       Sheet table, filters, details drawer, memoised rows
+  App.css, company.css, index.css   Styles; theme tokens are in index.css
+  __tests__/            Vitest tests (parsers, import/merge, GitHub paths, sync)
+docs/project-context.md This file
+.github/workflows/deploy.yml   Build, test and publish to GitHub Pages
+```
 
 ## Data model
 
-The state is normalized:
-
 ```ts
-type TrackerState = {
-  questions: Record<string, Question>
-  lists: Record<string, QuestionList>
-  progress: Record<string, Progress>
-  activity: Activity[]
+TrackerState = {
+  questions: Record<id, Question>      // canonical facts: title, difficulty, tags, companies, links, aliases
+  lists: Record<id, QuestionList>      // membership + per-list data
+  progress: Record<id, Progress>       // THE user's data, one record per question
+  activity: Activity[]                 // last 40 events, device-local
   settings: Settings
-  activeListId: string
+  deletedLists: Record<id, isoTime>    // tombstones so sync does not resurrect deleted lists
 }
 ```
 
-This split is the key design decision.
+- `QuestionList` keeps `questionIds` plus optional company-list fields: `company`, `period`, `source` (`github` repo/ref/path/url, or `file`), `sourceUpdatedAt` (upstream commit date), `importedAt`, `entries` and `columns`.
+- `ListEntry` (`list.entries[questionId]`) holds what is specific to a question **in that list**: `rank` (row order in the source), `frequency`, `acceptance`, and `extra` (every other source column, keyed by its original header). Frequency scales differ between sources (0-100 in one, ~0-6 in another), so compare it only within a list.
+- `Progress` has `done`, `doneCount`, `confidence`, `favorite`, `redo`, `notes`, `lastDoneAt`, and `updatedAt` (set on every edit; used to merge across devices).
+- `dashboard` ("All Questions") and `favorites` are built-in views; their `questionIds` are derived at render time, not stored.
+- Company membership: a company appears if any list has `company`, or any question has it in `companies`. Importing a list for a company also tags its questions with that company.
 
-`Question` stores canonical question data:
+## Importing
 
-- `id`
-- `title`
-- `difficulty`
-- `tags`
-- `companies`
-- `links`
-- `aliases`
-- timestamps
+Entry points: `ImportPanel` (UI) -> `github.ts` (`parseGithubUrl`, `scanRepo`, `fetchList`) -> `importers.ts` (`parseListText`, `parseXlsx`) -> `tracker.ts` (`importList`).
 
-`QuestionList` stores list membership only:
+**GitHub URL.** Accepts a repo (`github.com/o/r`), a folder (`/tree/<ref>/<path>`), a file (`/blob/...`), a `raw.githubusercontent.com` link, or `owner/repo`. The browser calls `api.github.com` (one tree request) and `raw.githubusercontent.com`; both allow CORS, so this works from localhost and Pages with no backend. Anonymous API limit is 60 requests/hour per IP; the sync token, if set, is reused to raise it. Large repos (hundreds of company folders) are not auto-imported: the panel lists candidate files with a filter box and you tick what you want.
 
-- `id`
-- `name`
-- `description`
-- `questionIds`
-- color
-- timestamps
+**Company and period detection** (`describePath` in `github.ts`): `Amazon/5. All.csv` -> Amazon, "All time"; `amazon_alltime.csv` -> Amazon, "All time"; `data/amazon.csv` -> Amazon; `README.md` in a repo whose name contains a known company -> that company. The "Company" box overrides detection.
 
-`Progress` stores user progress per unique question:
+**Upstream date**: the last commit touching the file (`commits?path=`), falling back to the repo's `pushed_at`. This is what "most recently updated" sorts by.
 
-- `done`
-- `doneCount`
-- `confidence`
-- `favorite`
-- `lastDoneAt`
-- `notes`
+**Formats** (`importers.ts`): CSV/TSV (delimiter sniffed, BOM stripped, quoted fields), Markdown tables (header-driven, alignment rows, `[title](url)` cells), Markdown bullet/numbered lists with links (headings become topics, trailing "Easy/Medium/Hard" or emoji set difficulty), JSON (array, wrapper object, or keyed sections), XLSX (all sheets, cell hyperlinks, `HYPERLINK()` formulas; with several tabs the tab name becomes a topic), plain text lists of URLs. Header synonyms are mapped (`Problem`, `Question`, `Leetcode Question Link`, `Freq`, `Acceptance Rate`, `ID`, ...). Unknown columns are preserved in `extra`. LeetCode URLs are normalised to `https://leetcode.com/problems/<slug>/` so the same problem always matches. Notes/solution/status columns from the source are kept as extras, never used as titles.
 
-Because every list points to the same `questionId`, progress synchronization is automatic. There is no need to update every list when a question is solved; every list reads the same `progress[questionId]`.
-
-## Duplicate and sync strategy
-
-Imported questions are merged into existing questions when any of these match:
-
-- normalized title
-- normalized alias
-- exact platform link overlap
-
-New imported questions use a canonical ID from:
-
-1. LeetCode slug when available.
-2. Otherwise, a slugified title.
-
-This keeps common overlaps like "Two Sum" stable while allowing platform links to fill in over time.
-
-## Import behavior
-
-The import flow creates or reuses a list by slugified list name. Every imported question is merged into the global question dictionary and then attached to the imported list and the All Questions list.
-
-XLSX parsing uses a custom lightweight parser built on `fflate`. The parser reads workbook XML, all worksheet tabs, shared strings, and hyperlink relationship files. This lets the app detect questions when the link is embedded inside the question title cell instead of being placed in a separate URL column.
-
-The import engine is heuristic rather than template-bound:
-
-- It scans all sheets in an `.xlsx` workbook.
-- It scores likely header rows instead of assuming the first row is the header.
-- It recognizes common column variants such as `Question`, `Questions`, `Problem`, `Problems`, `Problem Name`, `Question Name`, `Link`, `Question Link`, `Problem Link`, `Topic`, `Tags`, `Category`, `Difficulty`, and `Level`.
-- It recognizes company metadata from columns such as `Company`, `Companies`, `Asked In`, and `Asked By`.
-- It ignores columns like `Notes`, `Takeaways`, `Approach`, `TC`, `SC`, `Revision`, `Status`, and `Solution` when inferring the question title.
-- It scans every cell for URLs and maps known domains to supported platforms.
-- It preserves hyperlinks attached to cells, especially question-title cells.
-- It uses non-generic sheet names as topic tags when a workbook splits topics into separate tabs.
-- It falls back to choosing the most plausible non-URL text cell as the title when headers are missing or unusual.
-
-Legacy binary `.xls` files are intentionally not supported in this version. Modern `.xlsx` is supported.
+**Matching and merging** (`importList`): a row matches an existing question by LeetCode slug/any platform link, then by title or alias, else it becomes a new question. Matching uses lookup maps built once per import, so cost is linear in rows. Re-importing a list id replaces that list's membership and entries but never touches progress. The list id for GitHub imports is derived from repo + path, so re-import and refresh update in place.
 
 ## Persistence
 
-The app currently persists to `localStorage` under:
+`localStorage`, split so the common write is small (`storage.ts`):
 
-```txt
-dsa-tracker-state-v1
-```
+- `dsa-tracker:v2:catalog`: questions, lists, deletion markers (large, rarely written)
+- `dsa-tracker:v2:progress`: progress (small, written on each edit)
+- `dsa-tracker:v2:meta`: settings, activity, active list
+- `dsa-tracker:github-token`: sync token, kept out of state, exports and sync files
 
-This is intentionally simple for the first version:
+Writes are debounced (350 ms), only changed slices are written, and everything flushes when the tab is hidden. `loadState` migrates the old single-key `dsa-tracker-state-v1`. If storage is full the user gets a toast instead of a silent failure. All state changes go through `update()` in `App.tsx`, which keeps a ref in step with React state so background work always reads the latest.
 
-- no backend setup,
-- no account requirement,
-- very fast reads and writes,
-- private to the browser profile.
+## Syncing localhost and GitHub Pages
 
-Future backend storage can keep the same domain model and replace `src/storage.ts` with an API or IndexedDB layer.
+`localhost` and `https://<user>.github.io` are different origins, so they have separate `localStorage`. Three mechanisms, all built on one format, the **sync bundle** (`sync.ts`):
 
-## Google Sheets sync design
+- **Bundle**: all non-default progress, list definitions, deletion markers, and the questions that no GitHub list will recreate. Lists imported from GitHub travel as references (repo + ref + path) and are re-downloaded on the other device; custom lists and file imports travel in full. This keeps the file small (a few KB to a few hundred KB).
+- **Merge rule**: per question, the edit with the newest `updatedAt` wins; lists union, with deletion markers honoured. Pushing unions with the remote copy first, so a device that has not downloaded a list yet never erases it.
+- **Private GitHub repo (chosen option)**: Settings -> "Sync between devices". The user supplies a private repo (`owner/name`), a fine-grained token with Contents read/write on that repo only, and a file path. The app pulls on load and when the tab regains focus, then pushes 4 s after edits, via the GitHub contents API (conflict-safe through the file `sha`, retried 3 times). Tradeoffs: no new account or service and history for free, but a token lives in each browser's `localStorage` (any script on that origin can read it, so only grant the minimum scope and use a dedicated repo), and sync is eventually consistent, not live. Use a **private** repo; the UI warns if it is public.
+- **Progress file**: Export progress / Import and merge. No token, fully manual, same merge rule.
+- **Full backup**: raw state JSON including list contents. Import accepts it too.
+- **Google Sheets** (older feature, `sheetsSync.ts`): write-only dump of tables for viewing in a spreadsheet. It does not read back, so it is not a sync path.
 
-The app can be connected to Google Sheets, but a shared editor link by itself is not enough for safe automatic browser writes. The browser needs an authorized identity or a trusted backend because Google Sheets API writes require authenticated requests. Relevant official references:
+## Deploying to GitHub Pages
 
-- Google Sheets API JavaScript quickstart: https://developers.google.com/sheets/api/quickstart/js
-- Google Identity Services for browser OAuth: https://developers.google.com/identity/oauth2/web/guides/overview
-- Sheets values batch update endpoint: https://developers.google.com/sheets/api/reference/rest/v4/spreadsheets.values/batchUpdate
+`vite.config.ts` uses `base: './'` and routing is hash-based, so the build works from any path. `.github/workflows/deploy.yml` lints, tests, builds, and publishes `dist/` on every push to `main`. One-time setup: repo Settings -> Pages -> Source: GitHub Actions. The site is then at `https://<user>.github.io/<repo>/`; link to it from the portfolio. Local use: `npm run dev` or `npm run build && npm run preview`.
 
-Recommended implementation path:
+## Conventions
 
-1. Keep browser cache as the instant local source of truth.
-2. Add a Google connection screen where the user signs in with Google OAuth and pastes or selects the spreadsheet once.
-3. Store only sync metadata locally: spreadsheet ID, selected sheet names, last sync timestamp, and last remote revision marker. Do not store long-lived secrets in local storage.
-4. Write tracker state to a predictable sheet schema:
-   - `questions`
-   - `lists`
-   - `list_questions`
-   - `progress`
-   - `activity`
-   - `settings`
-5. On app load, read the sheet, merge with local cache, then render immediately from the merged state.
-6. On UI updates, update local cache first, queue a sync operation, debounce writes, then batch update the sheet.
-7. Show sync states in the UI: cached, syncing, synced, conflict, offline, and authorization expired.
-
-Important future problems to handle before shipping sync:
-
-- Shared editor links do not prove that the current browser session has API permission.
-- Browser-only OAuth access tokens expire; the app must handle reconnect without losing local edits.
-- Two devices can edit the same sheet at the same time. Use `updatedAt` per record and preserve both sides when conflicts are ambiguous.
-- Sheets has quota and latency limits. Batch writes and debounce rapid table edits.
-- Sheets is not a relational database. Keep the schema flat, append-friendly, and easy for users to inspect.
-- If the user renames tabs or edits headers manually, the app should detect schema drift and offer to repair it.
-- Offline edits should remain cached locally and sync later.
-
-If seamless multi-device sync becomes a core feature, the more robust architecture is a tiny backend or serverless worker that owns Google service credentials and exposes app-specific sync endpoints. That would avoid placing sensitive credentials in the browser and would make conflict handling more reliable.
-
-Current implementation:
-
-- Settings includes a Google Sheets database panel.
-- The user can paste a spreadsheet link once; the spreadsheet ID is extracted and stored locally.
-- When `VITE_GOOGLE_CLIENT_ID` is configured, the app uses Google Identity Services OAuth in the browser.
-- Sync creates/uses these tabs: `questions`, `lists`, `list_questions`, `progress`, `settings`, and `activity`.
-- Sync clears those tabs before writing the latest normalized data so deleted rows do not remain stale.
-- Auto-sync is debounced after local changes when enabled; manual Connect / sync is also available.
-- Access tokens are requested from Google and are not stored in local storage.
-- `VITE_GOOGLE_CLIENT_ID` is configured once for this app/environment. It is not created per spreadsheet and not created per user; each user signs in and grants access to the spreadsheet they provide.
-
-## UI principles
-
-- Dashboard first, not a marketing page.
-- Dense but readable controls suitable for repeated daily use.
-- Stable table columns to avoid layout shifts.
-- Compact action controls for done state, solve count, confidence, links, and favorites.
-- Sidebar progress makes each list visible without leaving the main workflow.
-- Settings persist and affect the interface immediately.
-- Theme tokens keep Claude beige, black, hacker, minimal, and system modes consistent.
-- Settings can be explicitly saved and confirmed with a toast, while still persisting immediately.
-- Confidence changes tint the entire question row so weak, medium, confident, and mastered questions are visually scannable.
+- Parsing and state transforms are pure and unit-tested; keep new logic in `importers.ts`, `tracker.ts`, `sync.ts`, `github.ts` and add tests in `src/__tests__/`.
+- Progress is global per question; never store progress on a list.
+- Every progress edit must set `updatedAt` (use `touchProgress`) or sync cannot order it.
+- Table rows are memoised; handlers passed to `ListSheet` must keep stable identities (see `handlers` in `App.tsx`).
+- Themes are CSS variables in `index.css`; new UI should use the tokens, not hard-coded colours.
 
 ## Known limitations
 
-- The app is local-first only; data does not sync between devices yet.
-- Import parsing is forgiving but not exhaustive. Very irregular sheets may need column cleanup.
-- Duplicate detection is good for common lists but not a full cross-platform problem-matching database.
-- Platform link editing after import is not yet exposed in the UI.
-- Notes are editable in the table and can be shown or hidden without changing stored data.
+- Anonymous GitHub API limit (60/hour per IP) can block scanning many repos; a token in Settings raises it to 5,000/hour.
+- Private source repos are not supported for import (raw downloads are unauthenticated).
+- Sync is last-writer-wins per question; two devices editing the same question's notes at once keep only the newest.
+- `localStorage` is about 5 MB. Importing many large company lists (each Amazon "All" list is ~2,000 rows) can approach it; consider IndexedDB if that happens.
+- Frequency numbers are not comparable across different sources.
+- Legacy `.xls` is not supported; use `.xlsx`.
 
-## Suggested next steps
+## Ideas for next steps
 
-- Add per-question detail drawer with editable links, aliases, notes, and tags.
-- Add IndexedDB for larger imports and future offline resilience.
-- Add sample import templates.
-- Add list-level topic grouping.
-- Add spaced repetition review mode using confidence and last solved date.
-- Add cloud sync or file-based import/export workflows when multi-device use becomes important.
+- IndexedDB catalog storage; list-level "new since last import" badges after a refresh.
+- Spaced-repetition review queue driven by `redo`, confidence, and `lastDoneAt`.
+- Optional per-question editing of links, aliases and topics.

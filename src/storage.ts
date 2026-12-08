@@ -1,58 +1,124 @@
-import { createInitialState } from './data'
+import { createInitialState, defaultSettings } from './data'
 import { normalizeQuestionMetadata } from './normalizers'
-import type { TrackerState } from './types'
+import type { Progress, QuestionList, Settings, TrackerState } from './types'
 
-const storageKey = 'dsa-tracker-state-v1'
+/**
+ * Persistence is split into three localStorage keys so that the common write (ticking a question,
+ * typing a note) rewrites a few KB of progress instead of the whole catalog of imported lists.
+ */
+const legacyKey = 'dsa-tracker-state-v1'
+const catalogKey = 'dsa-tracker:v2:catalog'
+const progressKey = 'dsa-tracker:v2:progress'
+const metaKey = 'dsa-tracker:v2:meta'
+const tokenKey = 'dsa-tracker:github-token'
 
-export const loadState = (): TrackerState => {
-  if (typeof window === 'undefined') {
-    return createInitialState()
-  }
+type Meta = Pick<TrackerState, 'settings' | 'activity' | 'activeListId'>
+type Catalog = Pick<TrackerState, 'questions' | 'lists' | 'deletedLists'>
 
-  try {
-    const stored = window.localStorage.getItem(storageKey)
-    if (!stored) {
-      return createInitialState()
-    }
+const read = <T>(key: string): T | undefined => {
+  const raw = window.localStorage.getItem(key)
+  return raw ? (JSON.parse(raw) as T) : undefined
+}
 
-    const parsed = JSON.parse(stored) as TrackerState
-    const fallback = createInitialState()
+const mergeSettings = (stored: Partial<Settings> | undefined): Settings => ({
+  ...defaultSettings,
+  ...stored,
+  sync: { ...defaultSettings.sync, ...stored?.sync, status: 'idle' },
+  googleSheets: { ...defaultSettings.googleSheets, ...stored?.googleSheets },
+  enabledPlatforms: { ...defaultSettings.enabledPlatforms, ...stored?.enabledPlatforms },
+})
 
-    const state = {
-      ...fallback,
-      ...parsed,
-      questions: { ...fallback.questions, ...parsed.questions },
-      lists: { ...fallback.lists, ...parsed.lists },
-      progress: { ...fallback.progress, ...parsed.progress },
-      settings: {
-        ...fallback.settings,
-        ...parsed.settings,
-        googleSheets: {
-          ...fallback.settings.googleSheets,
-          ...parsed.settings?.googleSheets,
-        },
-        enabledPlatforms: {
-          ...fallback.settings.enabledPlatforms,
-          ...parsed.settings?.enabledPlatforms,
-        },
-      },
-    }
+/** Brings any stored shape up to the current one, without resurrecting lists the user deleted. */
+const hydrate = (parsed: Partial<TrackerState>): TrackerState => {
+  const fallback = createInitialState()
+  const lists: Record<string, QuestionList> = { ...parsed.lists }
+  // The two built-in views always exist.
+  lists.dashboard ??= fallback.lists.dashboard
+  lists.favorites ??= fallback.lists.favorites
 
-    return {
-      ...state,
-      questions: Object.fromEntries(
-        Object.entries(state.questions).map(([id, question]) => [id, normalizeQuestionMetadata(question)]),
-      ),
-    }
-  } catch {
-    return createInitialState()
+  return {
+    questions: Object.fromEntries(
+      Object.entries(parsed.questions ?? {}).map(([id, question]) => [id, normalizeQuestionMetadata(question)]),
+    ),
+    lists,
+    progress: (parsed.progress ?? {}) as Record<string, Progress>,
+    activity: parsed.activity ?? [],
+    settings: mergeSettings(parsed.settings),
+    activeListId: parsed.activeListId && lists[parsed.activeListId] ? parsed.activeListId : 'dashboard',
+    deletedLists: parsed.deletedLists ?? {},
   }
 }
 
-export const saveState = (state: TrackerState) => {
-  window.localStorage.setItem(storageKey, JSON.stringify(state))
+export const loadState = (): TrackerState => {
+  if (typeof window === 'undefined') return createInitialState()
+
+  try {
+    const catalog = read<Catalog>(catalogKey)
+    const progress = read<Record<string, Progress>>(progressKey)
+    const meta = read<Meta>(metaKey)
+    if (catalog || progress || meta) {
+      return hydrate({ ...catalog, progress, ...meta })
+    }
+
+    const legacy = read<TrackerState>(legacyKey)
+    if (legacy) return hydrate(legacy)
+  } catch {
+    // Corrupt storage: start fresh rather than white-screen.
+  }
+  return createInitialState()
+}
+
+export type PersistResult = { ok: true } | { ok: false; message: string }
+
+/** Writes only the slices whose identity changed since the last call. */
+export const createPersister = () => {
+  let last: { catalog?: unknown; progress?: unknown; meta?: unknown } = {}
+  let lastCatalogParts: unknown[] = []
+  let lastMetaParts: unknown[] = []
+
+  const same = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((item, index) => item === b[index])
+
+  return (state: TrackerState): PersistResult => {
+    try {
+      const catalogParts = [state.questions, state.lists, state.deletedLists]
+      if (!same(catalogParts, lastCatalogParts)) {
+        const catalog: Catalog = { questions: state.questions, lists: state.lists, deletedLists: state.deletedLists }
+        window.localStorage.setItem(catalogKey, JSON.stringify(catalog))
+        lastCatalogParts = catalogParts
+        last.catalog = catalog
+      }
+      if (state.progress !== last.progress) {
+        window.localStorage.setItem(progressKey, JSON.stringify(state.progress))
+        last.progress = state.progress
+      }
+      const metaParts = [state.settings, state.activity, state.activeListId]
+      if (!same(metaParts, lastMetaParts)) {
+        const meta: Meta = { settings: state.settings, activity: state.activity, activeListId: state.activeListId }
+        window.localStorage.setItem(metaKey, JSON.stringify(meta))
+        lastMetaParts = metaParts
+      }
+      return { ok: true }
+    } catch (error) {
+      const quota = error instanceof DOMException && /quota/i.test(error.name + error.message)
+      return {
+        ok: false,
+        message: quota
+          ? 'Browser storage is full. Export a backup and remove lists you no longer need.'
+          : 'Could not save to browser storage.',
+      }
+    }
+  }
 }
 
 export const resetState = () => {
-  window.localStorage.removeItem(storageKey)
+  ;[legacyKey, catalogKey, progressKey, metaKey].forEach((key) => window.localStorage.removeItem(key))
+}
+
+/** The GitHub token lives under its own key and is never part of state, exports, or sync bundles. */
+export const getGithubToken = () =>
+  typeof window === 'undefined' ? '' : window.localStorage.getItem(tokenKey) ?? ''
+
+export const setGithubToken = (token: string) => {
+  if (token.trim()) window.localStorage.setItem(tokenKey, token.trim())
+  else window.localStorage.removeItem(tokenKey)
 }

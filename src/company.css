@@ -1,0 +1,448 @@
+/* Company navigation, import panel, sheet extras. Uses the theme tokens from index.css. */
+
+.crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding: 2px 8px 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.crumb:hover {
+  color: var(--accent-strong);
+  text-decoration: underline;
+}
+
+.import-panel,
+.company-summary,
+.company-grid-controls,
+.list-card,
+.company-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--panel-shadow);
+}
+
+.import-panel {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 16px;
+}
+
+.import-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--heading);
+  font-size: 17px;
+}
+
+.import-message {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.import-row,
+.scan-tools,
+.add-question-row,
+.company-grid-controls,
+.company-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.import-url {
+  flex: 1 1 320px;
+}
+
+.import-company {
+  flex: 0 1 180px;
+}
+
+.import-panel input,
+.add-question-row input,
+.scan-tools input {
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--input);
+  font: inherit;
+}
+
+.import-panel button,
+.add-question-row button,
+.company-summary button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.import-panel button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.scan-results {
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.scan-tools input {
+  flex: 1 1 220px;
+}
+
+.scan-list {
+  display: grid;
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.scan-row {
+  display: grid;
+  grid-template-columns: 22px minmax(150px, 220px) minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--row-bg);
+  cursor: pointer;
+}
+
+.scan-row:last-child {
+  border-bottom: 0;
+}
+
+.scan-row em {
+  margin-left: 8px;
+  color: var(--muted);
+  font-style: normal;
+  font-size: 12px;
+}
+
+.scan-row small {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.company-grid-controls {
+  justify-content: space-between;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+}
+
+.company-grid-controls .search-box {
+  flex: 1 1 260px;
+}
+
+.company-grid-controls label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.company-grid,
+.list-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.list-card-grid {
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+}
+
+.company-card {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    border-color 160ms ease;
+}
+
+.company-card:hover,
+.list-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+}
+
+.company-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.company-card-head strong,
+.list-card-title strong {
+  color: var(--heading);
+  font-size: 17px;
+}
+
+.company-card-stats,
+.list-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.company-card-stats b,
+.company-summary b {
+  color: var(--heading);
+}
+
+.company-card small,
+.list-card small {
+  color: var(--muted);
+}
+
+.company-summary {
+  margin-bottom: 14px;
+  padding: 12px 16px;
+  color: var(--muted);
+}
+
+.company-summary button {
+  margin-left: auto;
+}
+
+.company-list-filters {
+  grid-template-columns: minmax(200px, 1.4fr) repeat(3, minmax(150px, 1fr));
+}
+
+.list-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  transition:
+    transform 160ms ease,
+    border-color 160ms ease;
+}
+
+.list-card.virtual {
+  border-style: dashed;
+}
+
+.list-card-main {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.list-card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.list-card-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 10px 10px 0;
+}
+
+.list-card-actions a,
+.list-card-actions button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.list-card-actions a:hover,
+.list-card-actions button:hover {
+  color: var(--accent-strong);
+  border-color: var(--border);
+}
+
+.source-chip {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--chip);
+  font-size: 12px;
+}
+
+.source-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 4px 0 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.source-strip a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+}
+
+.number-cell {
+  color: var(--heading);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.redo-button {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+  background: var(--input);
+  cursor: pointer;
+}
+
+.redo-button.active {
+  color: #fff;
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.question-row.is-redo {
+  box-shadow: inset 4px 0 0 var(--accent);
+}
+
+.table-tools {
+  flex-wrap: wrap;
+}
+
+.table-tools label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.result-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.sheet-filters {
+  grid-template-columns: minmax(220px, 1.6fr) repeat(4, minmax(130px, 1fr));
+}
+
+.show-more,
+.add-question-row {
+  padding: 12px 14px;
+}
+
+.show-more {
+  display: flex;
+  justify-content: center;
+}
+
+.add-question-row input {
+  flex: 1 1 180px;
+}
+
+.extra-fields {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.extra-fields div {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.extra-fields dt {
+  color: var(--muted);
+}
+
+.extra-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.inline-toggle {
+  margin-left: auto;
+}
+
+.spin {
+  animation: spin 900ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.question-table {
+  overflow-x: auto;
+}
+
+.table-row {
+  min-width: var(--row-min, 0);
+}
+
+@media (max-width: 1120px) {
+
+  .sheet-filters,
+  .company-list-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .sheet-filters,
+  .company-list-filters {
+    grid-template-columns: 1fr;
+  }
+}
+
+.metric-row {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}

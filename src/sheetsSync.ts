@@ -92,8 +92,18 @@ const questionsRows = (questions: Record<string, Question>) => [
 ]
 
 const listsRows = (lists: Record<string, QuestionList>) => [
-  ['id', 'name', 'description', 'color', 'updatedAt'],
-  ...Object.values(lists).map((list) => [list.id, list.name, list.description, list.color, list.updatedAt]),
+  ['id', 'name', 'description', 'color', 'updatedAt', 'company', 'period', 'source', 'sourceUpdatedAt'],
+  ...Object.values(lists).map((list) => [
+    list.id,
+    list.name,
+    list.description,
+    list.color,
+    list.updatedAt,
+    list.company ?? '',
+    list.period ?? '',
+    list.source?.url ?? list.source?.fileName ?? '',
+    list.sourceUpdatedAt ?? '',
+  ]),
 ]
 
 const listQuestionsRows = (lists: Record<string, QuestionList>) => [
@@ -102,7 +112,7 @@ const listQuestionsRows = (lists: Record<string, QuestionList>) => [
 ]
 
 const progressRows = (progress: Record<string, Progress>) => [
-  ['questionId', 'done', 'doneCount', 'confidence', 'favorite', 'lastDoneAt', 'notes'],
+  ['questionId', 'done', 'doneCount', 'confidence', 'favorite', 'lastDoneAt', 'notes', 'redo', 'updatedAt'],
   ...Object.entries(progress).map(([questionId, item]) => [
     questionId,
     item.done,
@@ -111,6 +121,8 @@ const progressRows = (progress: Record<string, Progress>) => [
     item.favorite,
     item.lastDoneAt ?? '',
     item.notes,
+    item.redo ?? false,
+    item.updatedAt ?? '',
   ]),
 ]
 

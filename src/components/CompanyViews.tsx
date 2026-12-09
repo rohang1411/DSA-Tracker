@@ -4,7 +4,6 @@ import { Building2, ExternalLink, Plus, RefreshCw, Search, Trash2 } from 'lucide
 import { listCompletion, virtualCompanyList } from '../tracker'
 import type { CompanySummary } from '../tracker'
 import { formatDay, timeAgo } from '../ui'
-import { parsePeriod } from '../structure'
 import type { QuestionList, TrackerState } from '../types'
 import { ImportPanel } from './ImportPanel'
 import { Select } from './Select'
@@ -101,10 +100,9 @@ export function CompaniesView({ companies, open, onImport }: CompaniesProps) {
   )
 }
 
-type ListSort = 'updated' | 'imported' | 'questions' | 'remaining' | 'progress' | 'name' | 'window'
+type ListSort = 'updated' | 'imported' | 'questions' | 'remaining' | 'progress' | 'name'
 
 const listSortOptions: { value: ListSort; label: string }[] = [
-  { value: 'window', label: 'Time window' },
   { value: 'updated', label: 'Recently updated' },
   { value: 'imported', label: 'Recently imported' },
   { value: 'questions', label: 'Most questions' },
@@ -124,15 +122,16 @@ type CompanyProps = {
 }
 
 export function CompanyView({ company, state, open, onImport, deleteList, refreshList, refreshingIds }: CompanyProps) {
-  const [sort, setSort] = useState<ListSort>('window')
+  const [sort, setSort] = useState<ListSort>('updated')
   const [query, setQuery] = useState('')
   const [period, setPeriod] = useState('all')
   const [source, setSource] = useState('all')
   const [adding, setAdding] = useState(false)
 
   const lists = company.listIds.map((id) => state.lists[id]).filter(Boolean)
-  const periods = Array.from(new Set(lists.map((list) => list.period).filter(Boolean) as string[])).sort(
-    (a, b) => (parsePeriod(a)?.rank ?? 5e8) - (parsePeriod(b)?.rank ?? 5e8) || a.localeCompare(b),
+  // Every time window any of the company's lists has (one list holds many), shortest first.
+  const periods = Array.from(new Map(lists.flatMap((list) => list.windows ?? []).map((item) => [item.key, item])).values()).sort(
+    (a, b) => a.rank - b.rank || a.label.localeCompare(b.label),
   )
   const sources = Array.from(new Set(lists.map((list) => list.source?.repo ?? list.source?.fileName ?? 'Manual')))
   const everything = virtualCompanyList(state, company.name)
@@ -143,9 +142,9 @@ export function CompanyView({ company, state, open, onImport, deleteList, refres
     return lists
       .filter((list) => {
         const origin = list.source?.repo ?? list.source?.fileName ?? 'Manual'
-        if (period !== 'all' && list.period !== period) return false
+        if (period !== 'all' && !list.windows?.some((item) => item.key === period)) return false
         if (source !== 'all' && origin !== source) return false
-        return !needle || `${list.name} ${list.period ?? ''} ${origin}`.toLowerCase().includes(needle)
+        return !needle || `${list.name} ${(list.windows ?? []).map((item) => item.label).join(' ')} ${origin}`.toLowerCase().includes(needle)
       })
       .sort((a, b) => {
         switch (sort) {
@@ -161,11 +160,6 @@ export function CompanyView({ company, state, open, onImport, deleteList, refres
             return completion(b).percent - completion(a).percent
           case 'name':
             return a.name.localeCompare(b.name)
-          case 'window':
-            return (
-              (parsePeriod(a.period ?? '')?.rank ?? 5e8) - (parsePeriod(b.period ?? '')?.rank ?? 5e8) ||
-              (b.sourceUpdatedAt ?? '').localeCompare(a.sourceUpdatedAt ?? '')
-            )
           default:
             return (b.sourceUpdatedAt ?? b.importedAt ?? '').localeCompare(a.sourceUpdatedAt ?? a.importedAt ?? '')
         }
@@ -180,7 +174,7 @@ export function CompanyView({ company, state, open, onImport, deleteList, refres
       <div key={list.id} className="list-row">
         <button type="button" className="list-row-main" onClick={() => open(`/list/${encodeURIComponent(list.id)}`)}>
           <span className="list-row-title">
-            <strong>{virtual ? list.name : (list.period ?? list.name)}</strong>
+            <strong>{list.name}</strong>
             {origin && <span className="chip">{origin}</span>}
           </span>
           <span className="list-row-meta">
@@ -191,6 +185,14 @@ export function CompanyView({ company, state, open, onImport, deleteList, refres
               </span>
             )}
             {redo > 0 && <span>{redo} to redo</span>}
+            {(list.windows?.length ?? 0) > 0 && (
+              <span className="list-row-windows" title="Time windows you can filter this list by">
+                {list.windows?.slice(0, 6).map((item) => (
+                  <span className="chip" key={item.key}>{item.label}</span>
+                ))}
+                {(list.windows?.length ?? 0) > 6 && <span className="chip">+{(list.windows?.length ?? 0) - 6}</span>}
+              </span>
+            )}
           </span>
         </button>
         <div className="list-row-progress">
@@ -222,7 +224,7 @@ export function CompanyView({ company, state, open, onImport, deleteList, refres
     )
   }
 
-  const periodOptions = [{ value: 'all', label: 'Any time window' }, ...periods.map((item) => ({ value: item, label: item }))]
+  const periodOptions = [{ value: 'all', label: 'Any time window' }, ...periods.map((item) => ({ value: item.key, label: item.label }))]
   const sourceOptions = [{ value: 'all', label: 'Any source' }, ...sources.map((item) => ({ value: item, label: item }))]
   const showEverything = everything.questionIds.length > 0 && !query && period === 'all' && source === 'all'
 

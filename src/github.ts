@@ -1,11 +1,13 @@
 import { getGithubToken } from './storage'
 import { parseListText, parseXlsx, isXlsxName, slugify } from './importers'
 import type { ParsedList } from './importers'
-import { detectStructure, describePath as describeStructurePath, isListPath, prettyPeriod } from './structure'
+import { detectStructure, describePath as describeStructurePath, isListPath, prettyPeriod, windowFromName } from './structure'
 import type { Layout, StructureResult } from './structure'
 import { getCachedDate, getCachedScan, loadLearned, putCachedDates, putCachedScan, rememberPatterns } from './patternCache'
 import type { CachedScan } from './patternCache'
-import type { ListSource } from './types'
+import { commonDir, githubGroupId } from './tracker'
+import type { GroupInput, GroupPart } from './tracker'
+import type { ListSource, QuestionList, SourcePart, WindowInfo } from './types'
 
 /**
  * Reads list files straight from public GitHub repos in the browser. `api.github.com` and
@@ -239,14 +241,18 @@ export type FetchedList = {
   source: ListSource
   sourceUpdatedAt?: string
   company?: string
-  period?: string
+  /** The time window this file stands for, when its name says so. */
+  window?: WindowInfo
   label: string
 }
+
+const windowOf = (period?: string, key?: string, rank?: number): WindowInfo | undefined =>
+  period ? { key: key ?? windowFromName(period)?.key ?? period.toLowerCase(), label: period, rank: rank ?? windowFromName(period)?.rank ?? 5e8 } : undefined
 
 export const fetchList = async (
   ref: GithubRef & { ref: string },
   path: string,
-  options: { company?: string; period?: string; label?: string; repoPushedAt?: string; skipDate?: boolean; blobSha?: string; knownDate?: string } = {},
+  options: { company?: string; period?: string; periodKey?: string; periodRank?: number; label?: string; repoPushedAt?: string; skipDate?: boolean; blobSha?: string; knownDate?: string } = {},
 ): Promise<FetchedList> => {
   const response = await fetch(rawUrl(ref, path))
   if (!response.ok) throw new GithubError(`Could not download ${path} (${response.status}).`)
@@ -271,7 +277,7 @@ export const fetchList = async (
   return {
     parsed,
     company,
-    period: options.period ?? described.period,
+    window: windowOf(options.period ?? described.period, options.periodKey ?? (options.period ? undefined : described.periodKey), options.periodRank ?? (options.period ? undefined : described.periodRank)),
     label: options.label ?? described.label,
     sourceUpdatedAt,
     source: {
@@ -281,6 +287,74 @@ export const fetchList = async (
       ref: ref.ref,
       path,
     },
+  }
+}
+
+/**
+ * Folds downloaded files into one list per company (and repo): `Amazon/30days.csv`, `Amazon/3months.csv`...
+ * become ONE list whose time windows are filters. Files with no company stay one list each, keyed by path.
+ */
+export const groupFetched = (items: (FetchedList & { repo: string; path: string })[]): GroupInput[] => {
+  const groups = new Map<string, (FetchedList & { repo: string; path: string })[]>()
+  items.forEach((item) => {
+    const key = item.company ? `c:${item.repo.toLowerCase()}:${slugify(item.company)}` : `p:${item.repo.toLowerCase()}:${item.path}`
+    groups.set(key, [...(groups.get(key) ?? []), item])
+  })
+  return [...groups.values()].map((members) => {
+    const first = members[0]
+    const company = first.company
+    const paths = members.map((member) => member.path)
+    const dir = paths.length > 1 ? commonDir(paths) : paths[0]
+    const repoName = first.repo.split('/')[1] ?? first.repo
+    const ref = first.source.ref ?? 'HEAD'
+    const newest = members.map((member) => member.sourceUpdatedAt).filter(Boolean).sort().at(-1)
+    return {
+      id: company ? githubGroupId(first.repo, company) : githubListId(first.repo, first.path),
+      name: company ? `${company} · ${repoName}` : first.label,
+      description: `From ${first.repo}${members.length === 1 ? ` (${first.path})` : ` (${members.length} files)`}.`,
+      company,
+      sourceUpdatedAt: newest,
+      source: {
+        kind: 'github' as const,
+        repo: first.repo,
+        ref,
+        path: dir,
+        url: `https://github.com/${first.repo}/${members.length === 1 ? 'blob' : 'tree'}/${ref}/${dir}`.replace(/\/$/, ''),
+      },
+      parts: members.map((member): GroupPart => ({
+        parsed: member.parsed,
+        window: member.window,
+        part: { path: member.path },
+      })),
+    }
+  })
+}
+
+/** Downloads every file of a unified list again (Refresh, or restoring a list synced from another device). */
+export const fetchGroupParts = async (
+  list: Pick<QuestionList, 'company' | 'windows' | 'source'>,
+  options: { skipDate?: boolean; repoPushedAt?: string } = {},
+) => {
+  const source = list.source
+  const [owner, repo] = source?.repo?.split('/') ?? []
+  const refs: SourcePart[] = source?.parts?.length ? source.parts : source?.path ? [{ path: source.path }] : []
+  if (!source || !owner || !repo || !refs.length) return null
+  const byKey = new Map((list.windows ?? []).map((info) => [info.key, info]))
+  const results = await mapLimit(refs, 4, async (part) => {
+    const fetched = await fetchList({ owner, repo, ref: source.ref ?? 'HEAD', path: part.path ?? '', kind: 'blob' }, part.path ?? '', {
+      company: list.company,
+      skipDate: options.skipDate ?? refs.length > 5,
+      repoPushedAt: options.repoPushedAt,
+    })
+    const window = (part.window ? byKey.get(part.window) : undefined) ?? (part.window ? windowFromName(part.window) : undefined) ?? undefined
+    return { fetched, part: { ...part, path: part.path }, window: part.window ? window ?? fetched.window : undefined }
+  })
+  const failed = results.find((result) => !result.ok)
+  if (failed && !failed.ok) throw failed.error
+  const ok = results.flatMap((result) => (result.ok ? [result.value] : []))
+  return {
+    parts: ok.map((item): GroupPart => ({ parsed: item.fetched.parsed, window: item.window, part: item.part })),
+    sourceUpdatedAt: ok.map((item) => item.fetched.sourceUpdatedAt).filter(Boolean).sort().at(-1),
   }
 }
 

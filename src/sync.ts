@@ -1,6 +1,7 @@
 import { createProgress } from './data'
 import { githubFetch, GithubError, parseGithubUrl } from './github'
 import { getGithubToken } from './storage'
+import { unifyLegacyLists } from './tracker'
 import type { Progress, Question, QuestionList, SyncSettings, TrackerState } from './types'
 
 /**
@@ -117,7 +118,14 @@ export type MergeResult = {
   needsPush: boolean
 }
 
-export const mergeBundle = (state: TrackerState, remote: SyncBundle): MergeResult => {
+/** A bundle written by an older version holds one list per file; fold them the same way local data is folded. */
+const unifyRemote = (remote: SyncBundle): SyncBundle => {
+  const folded = unifyLegacyLists({ lists: remote.lists, deletedLists: {}, activeListId: '' } as unknown as TrackerState)
+  return folded.lists === remote.lists ? remote : { ...remote, lists: folded.lists }
+}
+
+export const mergeBundle = (state: TrackerState, incoming: SyncBundle): MergeResult => {
+  const remote = unifyRemote(incoming)
   // Progress: newest edit per question wins.
   const progress = { ...state.progress }
   Object.entries(remote.progress).forEach(([id, theirs]) => {

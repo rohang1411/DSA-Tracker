@@ -24,21 +24,35 @@ import {
 } from './backup'
 import type { BackupHandle } from './backup'
 import { createInitialState, createProgress, platforms } from './data'
-import { fetchList, githubListId, describePath } from './github'
+import { fetchGroupParts } from './github'
 import { slugify } from './importers'
-import { syncTrackerToGoogleSheets } from './sheetsSync'
+import { GoogleAuthError, syncTrackerToGoogleSheets } from './sheetsSync'
 import { createPersister, loadState, resetState, setGithubToken } from './storage'
 import { buildBundle, bundleFromText, clearSyncCache, exportBundleText, mergeBundle, repoSlug, syncConfigured, syncWithGithub, checkRepoAccess } from './sync'
-import { addQuestion, colorPool, importList, isSystemList, listCompletion, summarizeCompanies, touchProgress } from './tracker'
+import { addQuestion, colorPool, importGroup, isSystemList, listCompletion, summarizeCompanies, touchProgress } from './tracker'
 import type { CompanySummary } from './tracker'
-import type { Activity, Confidence, ImportedQuestion, Platform, Progress, QuestionList, TrackerState } from './types'
+import type { Activity, Confidence, ImportedQuestion, ListSource, Platform, Progress, QuestionList, TrackerState } from './types'
 
 type Toast = { title: string; message: string }
+
+/** Automatic Google Sheets writes wait this long after the last edit; each one rewrites every table. */
+const SHEETS_DEBOUNCE_MS = 20_000
 
 /** Identity snapshot of the data that sync cares about; comparing it is O(1) instead of stringifying state. */
 const syncData = (current: TrackerState) => [current.questions, current.lists, current.progress, current.deletedLists]
 const sameData = (a: unknown, b: unknown) =>
   Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index])
+
+/** True when anything the Sheets copy contains was edited or deleted after `since`. */
+const changedSince = (current: TrackerState, since: string) => {
+  const after = (value?: string) => Boolean(value) && (value as string) > since
+  return (
+    Object.values(current.progress).some((item) => after(item.updatedAt)) ||
+    Object.values(current.questions).some((item) => after(item.updatedAt)) ||
+    Object.values(current.lists).some((item) => after(item.updatedAt) || after(item.importedAt)) ||
+    Object.values(current.deletedLists ?? {}).some(after)
+  )
+}
 
 const createActivity = (questionId: string, action: Activity['action'], detail: string): Activity => ({
   id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
@@ -109,6 +123,10 @@ function App() {
   const lastSyncAt = useRef(0)
   const lastSyncedData = useRef<unknown>(null)
   const lastSheetsData = useRef<unknown>(null)
+  const sheetsBusy = useRef(false)
+  const sheetsFailures = useRef(0)
+  const sheetsBlockedUntil = useRef(0)
+  const sheetsAuthNoticeShown = useRef(false)
   const syncFailures = useRef(0)
   const syncBlockedUntil = useRef(0)
   const dirtySince = useRef(0)
@@ -213,7 +231,7 @@ function App() {
           }
         : undefined
     }
-    return lists.find((list) => list.id === route.id)
+    return lists.find((list) => list.id === route.id) ?? lists.find((list) => list.legacyIds?.includes(route.id))
   }, [companies, lists, route])
 
   const stats = useMemo(() => {
@@ -429,44 +447,12 @@ function App() {
       let total = 0
       let target = ''
       update((current) =>
-        items.reduce((next, item) => {
-          const input = item.fetched
-            ? (() => {
-                const fetched = item.fetched
-                const company = fetched.company
-                return {
-                  id: githubListId(fetched.repo, fetched.path),
-                  name: company ? `${company} · ${fetched.period ?? fetched.label}` : fetched.label,
-                  description: `From ${fetched.repo} (${fetched.path}).`,
-                  company,
-                  period: fetched.period,
-                  source: fetched.source,
-                  sourceUpdatedAt: fetched.sourceUpdatedAt,
-                  parsed: fetched.parsed,
-                }
-              })()
-            : (() => {
-                const file = item.file!
-                const stem = file.name.replace(/\.[^.]+$/, '')
-                const described = describePath(file.name, '')
-                const company = file.company ?? described.company
-                const hasCompany = file.parsed.questions.some((question) => question.companies?.length)
-                return {
-                  id: slugify(`file-${stem}`),
-                  name: stem,
-                  description: `Imported from ${file.name}.`,
-                  company: hasCompany ? company : undefined,
-                  period: hasCompany ? described.period : undefined,
-                  source: { kind: 'file' as const, fileName: file.name },
-                  sourceUpdatedAt: file.lastModified,
-                  parsed: file.parsed,
-                }
-              })()
-          const result = importList(next, input)
+        items.reduce((next, { group }) => {
+          const result = importGroup(next, group)
           added += result.added
           total += result.total
-          target = input.company ? `/company/${slugify(input.company)}` : `/list/${encodeURIComponent(input.id)}`
-          return pushActivity(result.state, createActivity('dashboard', 'import', `Imported ${result.total} questions into ${input.name}`))
+          target = group.company ? `/company/${slugify(group.company)}` : `/list/${encodeURIComponent(group.id)}`
+          return pushActivity(result.state, createActivity('dashboard', 'import', `Imported ${result.total} questions into ${group.name}`))
         }, current),
       )
       if (items.length === 1 && target) navigate(target)
@@ -475,7 +461,7 @@ function App() {
     [navigate, notify, update],
   )
 
-  /** Re-downloads GitHub lists, keeping all progress. Used by the refresh buttons and by sync restore. */
+  /** Re-downloads GitHub lists (every file of each), keeping all progress. Used by refresh buttons and sync restore. */
   const refreshLists = useCallback(
     async (listsToRefresh: QuestionList[], quiet = false) => {
       const ids = listsToRefresh.map((list) => list.id)
@@ -483,24 +469,19 @@ function App() {
       let failures = 0
       let added = 0
       for (const list of listsToRefresh) {
-        const source = list.source
-        const [owner, repo] = source?.repo?.split('/') ?? []
-        if (!source?.path || !owner || !repo) continue
         try {
-          const fetched = await fetchList({ owner, repo, ref: source.ref ?? 'HEAD', path: source.path, kind: 'blob' }, source.path, {
-            company: list.company,
-            period: list.period,
-          })
+          const fetched = await fetchGroupParts(list)
+          if (!fetched) continue
           update((current) => {
-            const result = importList(current, {
+            const result = importGroup(current, {
               id: list.id,
               name: list.name,
               description: list.description,
               company: list.company,
-              period: list.period,
-              source: { ...fetched.source, ref: source.ref ?? fetched.source.ref },
+              source: { ...(list.source as ListSource), parts: undefined },
               sourceUpdatedAt: fetched.sourceUpdatedAt,
-              parsed: fetched.parsed,
+              parts: fetched.parts,
+              mode: 'replace',
             })
             added += result.added
             return result.state
@@ -594,26 +575,19 @@ function App() {
   const restoreMissingLists = useCallback(
     async (missing: QuestionList[]) => {
       for (const list of missing) {
-        const source = list.source
-        const [owner, repo] = source?.repo?.split('/') ?? []
-        if (!source?.path || !owner || !repo) continue
         try {
-          const fetched = await fetchList({ owner, repo, ref: source.ref ?? 'HEAD', path: source.path, kind: 'blob' }, source.path, {
-            company: list.company,
-            period: list.period,
-            skipDate: true,
-            repoPushedAt: list.sourceUpdatedAt,
-          })
+          const fetched = await fetchGroupParts(list, { skipDate: true, repoPushedAt: list.sourceUpdatedAt })
+          if (!fetched) continue
           update((current) =>
-            importList(current, {
+            importGroup(current, {
               id: list.id,
               name: list.name,
               description: list.description,
               company: list.company,
-              period: list.period,
-              source,
-              sourceUpdatedAt: list.sourceUpdatedAt,
-              parsed: fetched.parsed,
+              source: { ...(list.source as ListSource), parts: undefined },
+              sourceUpdatedAt: list.sourceUpdatedAt ?? fetched.sourceUpdatedAt,
+              parts: fetched.parts,
+              mode: 'replace',
             }).state,
           )
         } catch {
@@ -846,6 +820,9 @@ function App() {
   )
 
   // ---- Google Sheets (write-only backup) ------------------------------------------------------
+  // A click ('manual') may open Google's sign-in window; background runs ('auto') never do. An auto run with
+  // no valid token stops with "needs-auth" and waits for the next click, so nothing can pop up on its own
+  // and a failure can never retry in a loop (other errors back off, see below).
   const runSheetsSync = useCallback(
     async (mode: 'manual' | 'auto' = 'manual') => {
       const spreadsheetId = stateRef.current.settings.googleSheets.spreadsheetId
@@ -853,11 +830,15 @@ function App() {
         updateGoogleSheetsSettings({ status: 'needs-config', message: 'Paste a valid Google Sheets URL before syncing.' })
         return
       }
+      if (sheetsBusy.current) return
+      sheetsBusy.current = true
       try {
         updateGoogleSheetsSettings({ status: 'syncing', message: 'Syncing tracker data to Google Sheets...' })
         const snapshot = syncData(stateRef.current)
-        await syncTrackerToGoogleSheets(stateRef.current, spreadsheetId)
+        await syncTrackerToGoogleSheets(stateRef.current, spreadsheetId, { interactive: mode === 'manual' })
         lastSheetsData.current = snapshot
+        sheetsFailures.current = 0
+        sheetsBlockedUntil.current = 0
         updateGoogleSheetsSettings({
           enabled: true,
           status: 'synced',
@@ -866,8 +847,26 @@ function App() {
         })
         if (mode === 'manual') notify('Google Sheets synced', 'Your tracker database was updated.')
       } catch (error) {
-        updateGoogleSheetsSettings({ status: 'error', message: error instanceof Error ? error.message : 'Google Sheets sync failed.' })
-        if (mode === 'manual') notify('Google Sheets sync failed', 'Check the settings panel for details.')
+        const message = error instanceof Error ? error.message : 'Google Sheets sync failed.'
+        if (error instanceof GoogleAuthError && error.code === 'needs-auth') {
+          // Expired sign-in: wait for a click instead of retrying.
+          updateGoogleSheetsSettings({ status: 'needs-auth', message })
+          if (!sheetsAuthNoticeShown.current && mode === 'auto') {
+            sheetsAuthNoticeShown.current = true
+            notify('Google Sheets copy paused', 'Your Google sign-in expired. Open Settings and press "Connect and sync".')
+          }
+        } else if (error instanceof GoogleAuthError) {
+          // Closed window, blocked pop-up, no client id, denied: only the person can fix these, so do not retry by itself.
+          updateGoogleSheetsSettings({ status: error.code === 'not-configured' ? 'needs-config' : 'needs-auth', message })
+          if (mode === 'manual') notify('Google Sheets sync failed', message)
+        } else {
+          sheetsFailures.current += 1
+          sheetsBlockedUntil.current = Date.now() + Math.min(30_000 * 2 ** (sheetsFailures.current - 1), 600_000)
+          updateGoogleSheetsSettings({ status: 'error', message })
+          if (mode === 'manual') notify('Google Sheets sync failed', 'Check the settings panel for details.')
+        }
+      } finally {
+        sheetsBusy.current = false
       }
     },
     [notify, updateGoogleSheetsSettings],
@@ -875,10 +874,23 @@ function App() {
 
   useEffect(() => {
     const sheets = state.settings.googleSheets
-    if (!sheets.enabled || !sheets.spreadsheetId || sheets.status === 'syncing') return
+    if (!sheets.enabled || !sheets.spreadsheetId) return
+    // Waiting for the person (sign-in, setup) or already running: never start by itself.
+    if (['syncing', 'needs-auth', 'needs-config'].includes(sheets.status)) return
     if (sameData(lastSheetsData.current, syncData(state))) return
+    // First look after loading the page: if nothing changed since the last successful write, there is nothing to send
+    // (and so no reason to ask Google for anything).
+    if (lastSheetsData.current === null && sheets.lastSyncedAt && !changedSince(state, sheets.lastSyncedAt)) {
+      lastSheetsData.current = syncData(state)
+      return
+    }
     if (sheetsTimeout.current) clearTimeout(sheetsTimeout.current)
-    sheetsTimeout.current = setTimeout(() => void runSheetsSync('auto'), 1800)
+    // Batch edits (a write replaces every table) and honour the back-off after a failure.
+    const wait = Math.max(SHEETS_DEBOUNCE_MS, sheetsBlockedUntil.current - Date.now())
+    sheetsTimeout.current = setTimeout(() => void runSheetsSync('auto'), wait)
+    return () => {
+      if (sheetsTimeout.current) clearTimeout(sheetsTimeout.current)
+    }
   }, [runSheetsSync, state])
 
   // ---- Render ---------------------------------------------------------------------------------

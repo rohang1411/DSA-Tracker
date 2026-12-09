@@ -4,9 +4,10 @@
  * press, what a progress bar is made of. Each block is the complete delta for its theme.
  */
 
-/* ---- Claude: soft, rounded, gentle lift -------------------------------------------------- */
+/* ---- Claude and Claude Dark: soft, rounded, gentle lift -------------------------------------------------- */
 
-[data-theme='beige'] .btn-primary {
+[data-theme='beige'] .btn-primary,
+[data-theme='claude-dark'] .btn-primary {
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset, var(--shadow-sm);
 }
 
@@ -15,17 +16,27 @@
   box-shadow: 0 6px 18px rgba(31, 30, 28, 0.07);
 }
 
+[data-theme='claude-dark'] .company-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
 [data-theme='beige'] .nav-item.active,
-[data-theme='beige'] .side-link.active {
+[data-theme='beige'] .side-link.active,
+[data-theme='claude-dark'] .nav-item.active,
+[data-theme='claude-dark'] .side-link.active {
   background: var(--hover-strong);
 }
 
 [data-theme='beige'] .question-table,
-[data-theme='beige'] .panel {
+[data-theme='beige'] .panel,
+[data-theme='claude-dark'] .question-table,
+[data-theme='claude-dark'] .panel {
   box-shadow: var(--shadow-sm);
 }
 
-[data-theme='beige'] .select-menu {
+[data-theme='beige'] .select-menu,
+[data-theme='claude-dark'] .select-menu {
   transform-origin: top left;
 }
 

@@ -952,6 +952,16 @@ button.simple-row:hover {
   font-size: 13px;
 }
 
+.list-row-windows {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.window-tools {
+  align-items: center;
+}
+
 .list-row-progress {
   display: grid;
   gap: 6px;

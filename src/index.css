@@ -62,6 +62,40 @@
   --sidebar-w: 264px;
 }
 
+[data-theme='claude-dark'] {
+  color-scheme: dark;
+  /* Claude Dark: how Claude itself looks in dark mode. Warm charcoal (never blue-black), cream text, terracotta
+     accent, serif titles, soft rounded surfaces. Radius, type and density come from the Claude theme above. */
+  --bg: #262624;
+  --sidebar: #1f1e1d;
+  --surface: #30302e;
+  --surface-2: #2b2b29;
+  --hover: #343432;
+  --hover-strong: #3d3d3a;
+  --border: #3f3e3a;
+  --border-strong: #5a5953;
+  --text: #c2c0b6;
+  --text-2: #9c9a92;
+  --heading: #faf9f5;
+  --accent: #d97757;
+  --accent-hover: #e8896a;
+  --accent-ink: #1f1e1d;
+  --accent-soft: #3c2d27;
+  --success: #8fbf7a;
+  --danger: #ea7d70;
+  --danger-soft: #3b2522;
+  --easy: #8fbf7a;
+  --medium: #dba84a;
+  --hard: #ea7d70;
+  --unknown: #8d8b83;
+  --track: #3b3a37;
+  --focus: #d97757;
+  --selection: #5b3b2e;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-pop: 0 12px 36px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--border);
+}
+
 [data-theme='black'] {
   color-scheme: dark;
   /* Midnight: OLED black, cool indigo accent, compact and snappy. */

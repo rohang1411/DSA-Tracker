@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useState } from 'react'
 import clsx from 'clsx'
 import { ArrowDown, ArrowUp, ArrowUpRight, Check, ExternalLink, Heart, Pencil, Plus, RefreshCw, Repeat, Search, Trash2, Upload, X } from 'lucide-react'
 import { confidenceLevels, createProgress, platforms } from '../data'
-import { isSystemList, listCompletion } from '../tracker'
+import { isSystemList, listCompletion, windowCounts } from '../tracker'
 import { confidenceClass, difficultyRank, formatDate, formatDay, formatNumber, platformMeta, timeAgo } from '../ui'
 import { Select } from './Select'
 import type { Confidence, ListEntry, Platform, Progress, Question, QuestionList, Settings, TrackerState } from '../types'
@@ -267,6 +267,26 @@ export function ListSheet({
   const hasFrequency = useMemo(() => Boolean(entries && Object.values(entries).some((entry) => entry.frequency !== undefined)), [entries])
   const hasAcceptance = useMemo(() => Boolean(entries && Object.values(entries).some((entry) => entry.acceptance !== undefined)), [entries])
   const hasRank = Boolean(entries)
+  // One list per source; its time windows (30 days, 3 months, all time...) are filters over the same questions.
+  const windows = list.windows ?? []
+  const counts = useMemo(() => windowCounts(list), [list])
+  const [windowKey, setWindowKey] = useState('all')
+  const activeWindow = windows.some((item) => item.key === windowKey) ? windowKey : 'all'
+  const scopeIds = useMemo(
+    () => (activeWindow === 'all' ? list.questionIds : list.questionIds.filter((id) => list.entries?.[id]?.byWindow?.[activeWindow])),
+    [activeWindow, list.entries, list.questionIds],
+  )
+  /** Rank, frequency and acceptance as they are in the chosen window (they differ per window). */
+  const viewEntries = useMemo(() => {
+    if (activeWindow === 'all' || !list.entries) return list.entries
+    const result: Record<string, ListEntry> = {}
+    scopeIds.forEach((id) => {
+      const entry = list.entries?.[id]
+      const inWindow = entry?.byWindow?.[activeWindow]
+      if (entry && inWindow) result[id] = { ...entry, rank: inWindow.rank, frequency: inWindow.frequency, acceptance: inWindow.acceptance }
+    })
+    return result
+  }, [activeWindow, list.entries, scopeIds])
 
   const [sortKey, setSortKey] = useState<SortKey>(hasFrequency ? 'frequency' : hasRank ? 'rank' : 'title')
   const [descending, setDescending] = useState(hasFrequency)
@@ -298,14 +318,14 @@ export function ListSheet({
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    const rank = (id: string) => entries?.[id]?.rank ?? Number.MAX_SAFE_INTEGER
-    let ids = list.questionIds.filter((id) => questions[id])
+    const rank = (id: string) => viewEntries?.[id]?.rank ?? Number.MAX_SAFE_INTEGER
+    let ids = scopeIds.filter((id) => questions[id])
 
     if (topN > 0) {
       // "Top N" always means the N most frequent (or first N in source order) before other filters.
       ids = [...ids]
         .sort((a, b) =>
-          hasFrequency ? (entries?.[b]?.frequency ?? -1) - (entries?.[a]?.frequency ?? -1) : rank(a) - rank(b),
+          hasFrequency ? (viewEntries?.[b]?.frequency ?? -1) - (viewEntries?.[a]?.frequency ?? -1) : rank(a) - rank(b),
         )
         .slice(0, topN)
     }
@@ -341,10 +361,10 @@ export function ListSheet({
           result = rank(a) - rank(b)
           break
         case 'frequency':
-          result = number(entries?.[a]?.frequency) - number(entries?.[b]?.frequency)
+          result = number(viewEntries?.[a]?.frequency) - number(viewEntries?.[b]?.frequency)
           break
         case 'acceptance':
-          result = number(entries?.[a]?.acceptance) - number(entries?.[b]?.acceptance)
+          result = number(viewEntries?.[a]?.acceptance) - number(viewEntries?.[b]?.acceptance)
           break
         case 'difficulty':
           result = difficultyRank[qa.difficulty] - difficultyRank[qb.difficulty]
@@ -366,10 +386,10 @@ export function ListSheet({
       }
       return (result || qa.title.localeCompare(qb.title)) * (result ? direction : 1)
     })
-  }, [confidence, descending, difficulty, entries, hasFrequency, list.questionIds, progressMap, query, questions, settings.showSolvedInLists, sortKey, status, topN, topic])
+  }, [confidence, descending, difficulty, viewEntries, hasFrequency, scopeIds, progressMap, query, questions, settings.showSolvedInLists, sortKey, status, topN, topic])
 
-  const completion = listCompletion(list, progressMap)
-  const redoCount = list.questionIds.filter((id) => progressMap[id]?.redo).length
+  const completion = listCompletion({ questionIds: scopeIds }, progressMap)
+  const redoCount = scopeIds.filter((id) => progressMap[id]?.redo).length
   const selected = selectedId ? questions[selectedId] : null
   const selectedProgress = selectedId ? progressMap[selectedId] ?? createProgress() : null
 
@@ -392,7 +412,8 @@ export function ListSheet({
   const minWidth = active.reduce((sum, [min]) => sum + min, 0) + (active.length - 1) * 12 + 28
 
   const containingLists = selectedId ? allLists.filter((item) => item.questionIds.includes(selectedId)) : []
-  const selectedEntry = selectedId ? entries?.[selectedId] : undefined
+  const selectedEntry = selectedId ? viewEntries?.[selectedId] : undefined
+  const selectedWindows = selectedId ? windows.filter((item) => list.entries?.[selectedId]?.byWindow?.[item.key]) : []
 
   const submitManual = () => {
     if (!manualTitle.trim()) return
@@ -425,10 +446,10 @@ export function ListSheet({
     () => [
       { value: 0, label: 'All questions' },
       ...[25, 50, 100, 150, 200, 300]
-        .filter((n) => n < list.questionIds.length)
+        .filter((n) => n < scopeIds.length)
         .map((n) => ({ value: n, label: `Top ${n}${hasFrequency ? ' by frequency' : ''}` })),
     ],
-    [hasFrequency, list.questionIds.length],
+    [hasFrequency, scopeIds.length],
   )
 
   return (
@@ -469,7 +490,8 @@ export function ListSheet({
         {list.source && (
           <div className="source-line">
             {list.company && <span className="chip">{list.company}</span>}
-            {list.period && <span className="chip">{list.period}</span>}
+            {windows.length > 0 && <span className="chip">{windows.length} time window{windows.length === 1 ? '' : 's'}</span>}
+            {(list.source.parts?.length ?? 0) > 1 && <span className="chip">{list.source.parts?.length} files</span>}
             {list.source.url ? (
               <a href={list.source.url} target="_blank" rel="noreferrer">
                 {list.source.repo ?? list.source.url}
@@ -484,6 +506,28 @@ export function ListSheet({
           </div>
         )}
       </section>
+
+      {windows.length > 0 && (
+        <section className="sheet-tools window-tools" aria-label="Time window">
+          <div className="chip-row" role="group" aria-label="Filter by time window">
+            <span className="label">Time window</span>
+            <button type="button" className={clsx('chip', activeWindow === 'all' && 'is-on')} aria-pressed={activeWindow === 'all'} onClick={() => setWindowKey('all')}>
+              All windows · {list.questionIds.length}
+            </button>
+            {windows.map((item) => (
+              <button
+                type="button"
+                key={item.key}
+                className={clsx('chip', activeWindow === item.key && 'is-on')}
+                aria-pressed={activeWindow === item.key}
+                onClick={() => setWindowKey(activeWindow === item.key ? 'all' : item.key)}
+              >
+                {item.label} · {counts[item.key] ?? 0}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="sheet-tools" aria-label="Filters">
         <div className="search">
@@ -511,9 +555,9 @@ export function ListSheet({
           {descending ? <ArrowDown size={15} /> : <ArrowUp size={15} />}
           {descending ? 'Descending' : 'Ascending'}
         </button>
-        {list.questionIds.length > 25 && <Select label="Show" prefix value={topN} onChange={setTopN} options={topNOptions} />}
+        {scopeIds.length > 25 && <Select label="Show" prefix value={topN} onChange={setTopN} options={topNOptions} />}
         <span className="count">
-          {visible.length} of {list.questionIds.length} questions
+          {visible.length} of {scopeIds.length} questions
         </span>
       </section>
 
@@ -543,7 +587,7 @@ export function ListSheet({
               key={id}
               question={questions[id]}
               progress={progressMap[id] ?? createProgress()}
-              entry={entries?.[id]}
+              entry={viewEntries?.[id]}
               columns={columns}
               showFrequency={showFrequency}
               settings={settings}
@@ -631,6 +675,14 @@ export function ListSheet({
                 </dl>
               </div>
             )}
+            {selectedWindows.length > 0 && (
+              <div className="details-section">
+                <h3>Time windows</h3>
+                <div className="topic-list">
+                  {selectedWindows.map((item) => <span className="chip" key={item.key}>{item.label}</span>)}
+                </div>
+              </div>
+            )}
             <div className="details-section">
               <h3>Topics</h3>
               <div className="topic-list">
@@ -647,7 +699,7 @@ export function ListSheet({
               <h3>Appears in lists</h3>
               <div className="topic-list">
                 {containingLists.map((item) => (
-                  <span className="chip" key={item.id}>{item.company && item.period ? `${item.company} · ${item.period}` : item.name}</span>
+                  <span className="chip" key={item.id}>{item.name}</span>
                 ))}
               </div>
             </div>

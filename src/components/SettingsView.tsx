@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import clsx from 'clsx'
-import { Cloud, Download, FileCheck2, Moon, Palette, RotateCcw, Save, Sparkles, Sun, Terminal, Upload, X } from 'lucide-react'
+import { Cloud, Download, FileCheck2, Moon, MoonStar, Palette, RotateCcw, Save, Sparkles, Sun, Terminal, Upload, X } from 'lucide-react'
 import { platforms } from '../data'
 import { extractSpreadsheetId } from '../sheetsSync'
 import { getGithubToken } from '../storage'
@@ -12,6 +12,7 @@ type ThemeOption = { id: ThemePreference; name: string; description: string; ico
 
 const themeOptions: ThemeOption[] = [
   { id: 'beige', name: 'Claude', description: 'Warm paper, serif titles, soft rounded surfaces', icon: Sparkles, preview: 'beige' },
+  { id: 'claude-dark', name: 'Claude Dark', description: 'Claude in dark mode: warm charcoal, cream text, terracotta accent', icon: MoonStar, preview: 'claude-dark' },
   { id: 'black', name: 'Midnight', description: 'OLED black, compact rows, crisp glowing focus', icon: Moon, preview: 'black' },
   { id: 'hacker', name: 'Terminal', description: 'Monospace, bracketed buttons, block progress bars', icon: Terminal, preview: 'hacker' },
   { id: 'minimal', name: 'Minimal', description: 'Ink on paper, hairline rules, underlined fields', icon: Palette, preview: 'minimal' },
@@ -321,7 +322,7 @@ export function SettingsView({
 
         <section className="set-section" aria-labelledby="set-sheets">
           <h2 id="set-sheets">Google Sheets copy</h2>
-          <p>Optional, write-only: dumps your tracker tables into a spreadsheet for viewing.</p>
+          <p>Optional, write-only: dumps your tracker tables into a spreadsheet for viewing. Google signs a browser app in for one hour at a time; the sign-in is kept and reused, and when it runs out syncing pauses until you press Connect and sync (no account choice needed).</p>
           <div className="set-form">
             <label className="field-block wide">
               Spreadsheet link
@@ -345,7 +346,7 @@ export function SettingsView({
                 <Save size={16} />
                 Connect and sync
               </button>
-              <span className={clsx('status-pill', googleSheets.status === 'synced' ? 'ok' : googleSheets.status === 'error' ? 'bad' : '')}>
+              <span className={clsx('status-pill', googleSheets.status === 'synced' ? 'ok' : googleSheets.status === 'error' || googleSheets.status === 'needs-auth' ? 'bad' : '')}>
                 <i />
                 {googleSheets.message}
                 {googleSheets.lastSyncedAt ? ` Last synced ${formatDate(googleSheets.lastSyncedAt)}.` : ''}
@@ -355,13 +356,15 @@ export function SettingsView({
           <ToggleRow
             title="Auto-sync changes"
             checked={googleSheets.enabled}
-            onChange={(enabled) =>
+            onChange={(enabled) => {
               updateGoogleSheetsSettings({
                 enabled,
                 status: enabled ? 'ready' : 'idle',
                 message: enabled ? 'Auto-sync is enabled. Changes will sync after authorization.' : 'Auto-sync is paused.',
               })
-            }
+              // Turning it on is a click, so this is the moment Google may ask once.
+              if (enabled && googleSheets.spreadsheetId) runSheetsSync()
+            }}
           />
           {!import.meta.env.VITE_GOOGLE_CLIENT_ID && (
             <p className="muted">

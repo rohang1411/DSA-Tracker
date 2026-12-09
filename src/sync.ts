@@ -1,5 +1,5 @@
 import { createProgress } from './data'
-import { githubFetch, GithubError } from './github'
+import { githubFetch, GithubError, parseGithubUrl } from './github'
 import { getGithubToken } from './storage'
 import type { Progress, Question, QuestionList, SyncSettings, TrackerState } from './types'
 
@@ -196,8 +196,14 @@ const decodeBase64 = (value: string) => {
   return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)))
 }
 
+/** Accepts `owner/name` or a pasted GitHub URL and returns `owner/name`. */
+export const repoSlug = (value: string) => {
+  const parsed = parseGithubUrl(value)
+  return parsed ? `${parsed.owner}/${parsed.repo}` : value.trim()
+}
+
 const contentsUrl = (settings: SyncSettings) =>
-  `https://api.github.com/repos/${settings.repo.trim()}/contents/${settings.path
+  `https://api.github.com/repos/${repoSlug(settings.repo)}/contents/${settings.path
     .trim()
     .replace(/^\/+/, '')
     .split('/')
@@ -205,7 +211,7 @@ const contentsUrl = (settings: SyncSettings) =>
     .join('/')}`
 
 export const syncConfigured = (settings: SyncSettings) =>
-  /^[\w.-]+\/[\w.-]+$/.test(settings.repo.trim()) && Boolean(settings.path.trim()) && Boolean(getGithubToken())
+  /^[\w.-]+\/[\w.-]+$/.test(repoSlug(settings.repo)) && Boolean(settings.path.trim()) && Boolean(getGithubToken())
 
 const pullRemote = async (settings: SyncSettings) => {
   const query = settings.branch.trim() ? `?ref=${encodeURIComponent(settings.branch.trim())}` : ''
@@ -215,7 +221,7 @@ const pullRemote = async (settings: SyncSettings) => {
   } catch (error) {
     if (error instanceof GithubError && /not found/i.test(error.message)) {
       // Distinguish "file not created yet" from "repo not reachable".
-      await githubFetch(`https://api.github.com/repos/${settings.repo.trim()}`)
+      await githubFetch(`https://api.github.com/repos/${repoSlug(settings.repo)}`)
       return { bundle: null, sha: undefined }
     }
     throw error
@@ -224,7 +230,7 @@ const pullRemote = async (settings: SyncSettings) => {
   let content = file.content
   if (!content) {
     // Files over 1 MB are not inlined by the contents API; read the blob directly.
-    const blob = (await (await githubFetch(`https://api.github.com/repos/${settings.repo.trim()}/git/blobs/${file.sha}`)).json()) as { content: string }
+    const blob = (await (await githubFetch(`https://api.github.com/repos/${repoSlug(settings.repo)}/git/blobs/${file.sha}`)).json()) as { content: string }
     content = blob.content
   }
   const parsed: unknown = JSON.parse(decodeBase64(content))
@@ -285,9 +291,17 @@ export const syncWithGithub = async (
 }
 
 export const checkRepoAccess = async (settings: SyncSettings) => {
-  const repo = (await (await githubFetch(`https://api.github.com/repos/${settings.repo.trim()}`)).json()) as {
-    private: boolean
-    permissions?: { push?: boolean }
+  const slug = repoSlug(settings.repo)
+  let repo: { private: boolean; permissions?: { push?: boolean } }
+  try {
+    repo = (await (await githubFetch(`https://api.github.com/repos/${slug}`)).json()) as typeof repo
+  } catch (error) {
+    if (error instanceof GithubError && /not found/i.test(error.message)) {
+      throw new GithubError(
+        `GitHub cannot see ${slug} with this token. Check the spelling, and that the token's "Repository access" includes this repo (fine-grained tokens must select it) and its owner is the account that owns the repo.`,
+      )
+    }
+    throw error
   }
   if (repo.permissions && !repo.permissions.push) throw new GithubError('The token can read this repo but cannot write to it.')
   return { private: repo.private }

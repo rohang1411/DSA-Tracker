@@ -34,7 +34,7 @@ import { describePath } from './github'
 import { slugify } from './importers'
 import { extractSpreadsheetId, syncTrackerToGoogleSheets } from './sheetsSync'
 import { createPersister, getGithubToken, loadState, resetState, setGithubToken } from './storage'
-import { bundleFromText, exportBundleText, mergeBundle, syncConfigured, syncWithGithub, checkRepoAccess } from './sync'
+import { bundleFromText, checkRepoAccess, exportBundleText, mergeBundle, repoSlug, syncConfigured, syncWithGithub } from './sync'
 import { addQuestion, colorPool, importList, isSystemList, listCompletion, summarizeCompanies, touchProgress } from './tracker'
 import type { CompanySummary } from './tracker'
 import { formatDate, platformMeta } from './ui'
@@ -667,9 +667,10 @@ function App() {
 
   const connectSync = async (repo: string, token: string) => {
     setGithubToken(token)
-    updateSyncSettings({ repo: repo.trim(), status: 'idle', message: 'Checking access...' })
+    const slug = repoSlug(repo)
+    updateSyncSettings({ repo: slug, status: 'idle', message: 'Checking access...' })
     try {
-      const access = await checkRepoAccess({ ...stateRef.current.settings.sync, repo: repo.trim() })
+      const access = await checkRepoAccess({ ...stateRef.current.settings.sync, repo: slug })
       updateSyncSettings({
         message: access.private ? 'Connected to a private repo.' : 'Connected, but this repo is PUBLIC: anyone can read your notes. Use a private repo.',
       })

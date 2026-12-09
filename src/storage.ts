@@ -24,6 +24,7 @@ const mergeSettings = (stored: Partial<Settings> | undefined): Settings => ({
   ...defaultSettings,
   ...stored,
   sync: { ...defaultSettings.sync, ...stored?.sync, status: 'idle' },
+  backup: { ...defaultSettings.backup, ...stored?.backup, status: 'idle' },
   googleSheets: { ...defaultSettings.googleSheets, ...stored?.googleSheets },
   enabledPlatforms: { ...defaultSettings.enabledPlatforms, ...stored?.enabledPlatforms },
 })

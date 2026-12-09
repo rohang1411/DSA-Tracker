@@ -213,19 +213,63 @@ const contentsUrl = (settings: SyncSettings) =>
 export const syncConfigured = (settings: SyncSettings) =>
   /^[\w.-]+\/[\w.-]+$/.test(repoSlug(settings.repo)) && Boolean(settings.path.trim()) && Boolean(getGithubToken())
 
-const pullRemote = async (settings: SyncSettings) => {
+// ---- What we know about the remote file, so most syncs cost zero or one request -------------------
+
+type RemoteCache = { key: string; etag?: string; sha?: string; bundle: SyncBundle }
+
+const cacheStorageKey = 'dsa-tracker:v2:sync-cache'
+const remoteKey = (settings: SyncSettings) => `${repoSlug(settings.repo)}|${settings.path.trim()}|${settings.branch.trim()}`.toLowerCase()
+let memoryCache: RemoteCache | undefined
+
+const loadRemoteCache = (settings: SyncSettings): RemoteCache | undefined => {
+  if (!memoryCache && typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(cacheStorageKey)
+      if (raw) memoryCache = JSON.parse(raw) as RemoteCache
+    } catch {
+      memoryCache = undefined
+    }
+  }
+  return memoryCache?.key === remoteKey(settings) ? memoryCache : undefined
+}
+
+const saveRemoteCache = (cache: RemoteCache | undefined) => {
+  memoryCache = cache
+  if (typeof window === 'undefined') return
+  try {
+    const text = cache ? JSON.stringify(cache) : ''
+    // Keep it in memory only when it would crowd out the tracker's own storage.
+    if (text && text.length < 1_500_000) window.localStorage.setItem(cacheStorageKey, text)
+    else window.localStorage.removeItem(cacheStorageKey)
+  } catch {
+    // Optional cache; ignore a full disk.
+  }
+}
+
+export const clearSyncCache = () => saveRemoteCache(undefined)
+
+/**
+ * Reads the remote file. Sends the ETag from last time: an unchanged file answers 304, which carries no
+ * body and does not count against the API rate limit.
+ */
+const pullRemote = async (settings: SyncSettings, cache: RemoteCache | undefined) => {
   const query = settings.branch.trim() ? `?ref=${encodeURIComponent(settings.branch.trim())}` : ''
   let response: Response
   try {
-    response = await githubFetch(`${contentsUrl(settings)}${query}`)
+    response = await githubFetch(`${contentsUrl(settings)}${query}`, {
+      headers: cache?.etag ? { 'If-None-Match': cache.etag } : {},
+      cache: 'no-store',
+    })
   } catch (error) {
     if (error instanceof GithubError && /not found/i.test(error.message)) {
       // Distinguish "file not created yet" from "repo not reachable".
       await githubFetch(`https://api.github.com/repos/${repoSlug(settings.repo)}`)
-      return { bundle: null, sha: undefined }
+      return { bundle: null, sha: undefined, unchanged: false }
     }
     throw error
   }
+  if (response.status === 304 && cache) return { bundle: cache.bundle, sha: cache.sha, unchanged: true }
+  const etag = response.headers.get('etag') ?? undefined
   const file = (await response.json()) as { sha: string; content?: string; encoding?: string }
   let content = file.content
   if (!content) {
@@ -235,7 +279,8 @@ const pullRemote = async (settings: SyncSettings) => {
   }
   const parsed: unknown = JSON.parse(decodeBase64(content))
   if (!isBundle(parsed)) throw new Error(`${settings.path} is not a DSA Tracker sync file.`)
-  return { bundle: parsed, sha: file.sha }
+  saveRemoteCache({ key: remoteKey(settings), etag, sha: file.sha, bundle: parsed })
+  return { bundle: parsed, sha: file.sha, unchanged: false }
 }
 
 const pushRemote = async (settings: SyncSettings, bundle: SyncBundle, sha: string | undefined) => {
@@ -252,40 +297,76 @@ const pushRemote = async (settings: SyncSettings, bundle: SyncBundle, sha: strin
       ...(settings.branch.trim() && { branch: settings.branch.trim() }),
     }),
   })
-  if (response.status === 409 || response.status === 422) return 'conflict' as const
+  if (response.status === 409 || response.status === 422) return { result: 'conflict' as const }
   if (response.status === 401) throw new GithubError('The GitHub token was rejected. Create a new one in Settings.')
+  if (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0') {
+    const error = new GithubError('GitHub rate limit reached. Sync will resume automatically.')
+    error.retryAt = Number(response.headers.get('x-ratelimit-reset')) * 1000 || Date.now() + 60_000
+    throw error
+  }
   if (response.status === 403 || response.status === 404) {
     throw new GithubError('The token cannot write to that repo. It needs "Contents: read and write" on it.')
   }
   if (!response.ok) throw new GithubError(`GitHub rejected the update (${response.status}).`)
-  return 'ok' as const
+  // The response names the new file version, so the next push can go out without reading first.
+  const body = (await response.json().catch(() => ({}))) as { content?: { sha?: string } }
+  saveRemoteCache({ key: remoteKey(settings), sha: body.content?.sha, bundle })
+  return { result: 'ok' as const }
 }
 
-export type SyncOutcome = { pulled: boolean; pushed: boolean; restore: QuestionList[] }
+export type SyncOutcome = { pulled: boolean; pushed: boolean; restore: QuestionList[]; requests: number }
 
 /**
  * Pull, merge into local state, push if local has anything new. `getState`/`setState` are used instead
  * of a state snapshot because the user may keep editing while requests are in flight.
+ *
+ * Request cost, in the common cases:
+ *  - after an edit with a known remote version: 1 request (a direct push, no read first);
+ *  - on load / focus, nothing changed anywhere: 1 conditional read answered 304 (free, no body);
+ *  - another device changed the file: 1 read, plus 1 push if this device has edits too.
+ * `intent: 'edit'` is the direct-push shortcut; if GitHub says the file moved on, it falls back to the
+ * full pull-merge-push loop.
  */
 export const syncWithGithub = async (
   settings: SyncSettings,
   getState: () => TrackerState,
   setState: (next: TrackerState) => void,
+  intent: 'edit' | 'pull' = 'pull',
 ): Promise<SyncOutcome> => {
   let restore: QuestionList[] = []
+  let requests = 0
+
+  const known = loadRemoteCache(settings)
+  if (intent === 'edit' && known?.sha) {
+    const outgoing = buildBundle(getState())
+    if (!bundleDiffers(outgoing, known.bundle)) return { pulled: false, pushed: false, restore, requests }
+    requests += 1
+    const direct = await pushRemote(settings, unionBundles(outgoing, known.bundle), known.sha)
+    if (direct.result === 'ok') return { pulled: false, pushed: true, restore, requests }
+    saveRemoteCache(undefined)
+  }
+
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const remote = await pullRemote(settings)
+    const cache = attempt === 0 ? loadRemoteCache(settings) : undefined
+    requests += 1
+    const remote = await pullRemote(settings, cache)
     let needsPush = true
     if (remote.bundle) {
-      const merged = mergeBundle(getState(), remote.bundle)
-      setState(merged.state)
-      restore = [...restore, ...merged.restore]
-      needsPush = merged.needsPush
+      if (remote.unchanged) {
+        // Same file we already merged: only local edits can make a push necessary.
+        needsPush = bundleDiffers(buildBundle(getState()), remote.bundle)
+      } else {
+        const merged = mergeBundle(getState(), remote.bundle)
+        setState(merged.state)
+        restore = [...restore, ...merged.restore]
+        needsPush = merged.needsPush
+      }
     }
-    if (!needsPush) return { pulled: Boolean(remote.bundle), pushed: false, restore }
+    if (!needsPush) return { pulled: Boolean(remote.bundle) && !remote.unchanged, pushed: false, restore, requests }
     const outgoing = buildBundle(getState())
-    const result = await pushRemote(settings, remote.bundle ? unionBundles(outgoing, remote.bundle) : outgoing, remote.sha)
-    if (result === 'ok') return { pulled: Boolean(remote.bundle), pushed: true, restore }
+    requests += 1
+    const pushed = await pushRemote(settings, remote.bundle ? unionBundles(outgoing, remote.bundle) : outgoing, remote.sha)
+    if (pushed.result === 'ok') return { pulled: Boolean(remote.bundle) && !remote.unchanged, pushed: true, restore, requests }
   }
   throw new GithubError('Sync kept conflicting with another device. Try again in a moment.')
 }

@@ -108,6 +108,16 @@ export type SyncSettings = {
   message: string
 }
 
+export type BackupSettings = {
+  /** The user chose a backup file on this device (the file handle itself lives in IndexedDB). */
+  enabled: boolean
+  fileName?: string
+  lastSavedAt?: string
+  /** Runtime only; reset to `idle` on load. */
+  status: 'idle' | 'saving' | 'saved' | 'needs-permission' | 'error'
+  message: string
+}
+
 export type Settings = {
   theme: ThemePreference
   enabledPlatforms: Record<Platform, boolean>
@@ -119,6 +129,8 @@ export type Settings = {
   showFrequency: boolean
   /** Persisted only on this device; used for the GitHub sync target. */
   sync: SyncSettings
+  /** Automatic backup to a file on this device (File System Access API). */
+  backup: BackupSettings
   googleSheets: {
     spreadsheetUrl: string
     spreadsheetId: string

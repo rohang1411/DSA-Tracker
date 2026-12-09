@@ -1,9 +1,10 @@
-import { memo, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import clsx from 'clsx'
-import { ArrowUpRight, Check, Circle, ExternalLink, Heart, Pencil, Plus, RefreshCw, Repeat, Search, Trash2, Upload, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpRight, Check, ExternalLink, Heart, Pencil, Plus, RefreshCw, Repeat, Search, Trash2, Upload, X } from 'lucide-react'
 import { confidenceLevels, createProgress, platforms } from '../data'
 import { isSystemList, listCompletion } from '../tracker'
 import { confidenceClass, difficultyRank, formatDate, formatDay, formatNumber, platformMeta, timeAgo } from '../ui'
+import { Select } from './Select'
 import type { Confidence, ListEntry, Platform, Progress, Question, QuestionList, Settings, TrackerState } from '../types'
 
 export type SheetHandlers = {
@@ -19,6 +20,22 @@ type SortKey = 'rank' | 'frequency' | 'acceptance' | 'title' | 'difficulty' | 't
 type StatusFilter = 'all' | 'todo' | 'done' | 'redo' | 'favorite'
 
 const PAGE = 200
+
+const confidenceOptions = confidenceLevels.map((level) => ({ value: level, label: level }))
+const statusOptions: { value: StatusFilter; label: string }[] = [
+  { value: 'all', label: 'Any status' },
+  { value: 'todo', label: 'To do' },
+  { value: 'done', label: 'Done' },
+  { value: 'redo', label: 'To redo' },
+  { value: 'favorite', label: 'Favorites' },
+]
+const difficultyOptions: { value: Question['difficulty'] | 'all'; label: string }[] = [
+  { value: 'all', label: 'Any difficulty' },
+  { value: 'Easy', label: 'Easy' },
+  { value: 'Medium', label: 'Medium' },
+  { value: 'Hard', label: 'Hard' },
+]
+const confidenceFilterOptions: { value: Confidence | 'all'; label: string }[] = [{ value: 'all', label: 'Any confidence' }, ...confidenceOptions]
 
 type RowProps = {
   question: Question
@@ -103,7 +120,7 @@ const QuestionRow = memo(function QuestionRow({
         }}
         aria-label={`Mark ${question.title} ${progress.done ? 'not done' : 'done'}`}
       >
-        {progress.done ? <Check size={16} /> : <Circle size={16} />}
+        <Check size={14} strokeWidth={3} />
       </button>
 
       <div className="question-cell">
@@ -114,7 +131,7 @@ const QuestionRow = memo(function QuestionRow({
 <PlatformLinks question={question} enabled={settings.enabledPlatforms} onClick />
 
       {settings.showDifficulty && (
-        <span className={clsx('difficulty-pill', question.difficulty.toLowerCase())}>{question.difficulty}</span>
+        <span className={clsx('difficulty', question.difficulty.toLowerCase())}>{question.difficulty}</span>
       )}
 
       {showFrequency && <span className="number-cell" title="Frequency in this list">{formatNumber(entry?.frequency) || '–'}</span>}
@@ -143,20 +160,18 @@ const QuestionRow = memo(function QuestionRow({
         </button>
       </div>
 
-      <select
+      <Select
+        size="sm"
+        isolate
+        label={`Confidence for ${question.title}`}
         value={progress.confidence}
-        onClick={(event) => event.stopPropagation()}
-        onChange={(event) => handlers.setConfidence(question.id, event.target.value as Confidence)}
-        aria-label={`Confidence for ${question.title}`}
-      >
-        {confidenceLevels.map((level) => (
-          <option key={level}>{level}</option>
-        ))}
-      </select>
+        options={confidenceOptions}
+        onChange={(level) => handlers.setConfidence(question.id, level)}
+      />
 
       <button
         type="button"
-        className={clsx('redo-button', progress.redo && 'active')}
+        className={clsx('toggle-icon', progress.redo && 'active')}
         onClick={(event) => {
           event.stopPropagation()
           handlers.toggleRedo(question.id)
@@ -165,32 +180,32 @@ const QuestionRow = memo(function QuestionRow({
         title={progress.redo ? 'Marked to redo' : 'Mark to redo'}
         aria-label={`${progress.redo ? 'Unmark' : 'Mark'} ${question.title} to redo`}
       >
-        <Repeat size={16} />
+        <Repeat size={15} />
       </button>
 
       {editing ? (
         <button
           type="button"
-          className="remove-row-button"
+          className="toggle-icon active"
           onClick={(event) => {
             event.stopPropagation()
             onRemove(listId, question.id)
           }}
           aria-label={`Remove ${question.title} from ${listName}`}
         >
-          <X size={17} />
+          <X size={15} />
         </button>
       ) : (
         <button
           type="button"
-          className={clsx('favorite-button', progress.favorite && 'active')}
+          className={clsx('toggle-icon fav', progress.favorite && 'active')}
           onClick={(event) => {
             event.stopPropagation()
             handlers.toggleFavorite(question.id)
           }}
           aria-label={`${progress.favorite ? 'Remove' : 'Add'} favorite`}
         >
-          <Heart size={17} fill={progress.favorite ? 'currentColor' : 'none'} />
+          <Heart size={15} fill={progress.favorite ? 'currentColor' : 'none'} />
         </button>
       )}
 
@@ -199,12 +214,12 @@ const QuestionRow = memo(function QuestionRow({
           {question.tags.length ? (
             <>
               {question.tags.slice(0, 2).map((tag) => (
-                <span key={tag}>{tag}</span>
+                <span className="chip" key={tag}>{tag}</span>
               ))}
-              {question.tags.length > 2 && <span title={question.tags.slice(2).join(', ')}>+{question.tags.length - 2}</span>}
+              {question.tags.length > 2 && <span className="chip" title={question.tags.slice(2).join(', ')}>+{question.tags.length - 2}</span>}
             </>
           ) : (
-            <span>Unsorted</span>
+            <span className="chip">Unsorted</span>
           )}
         </div>
       )}
@@ -366,7 +381,7 @@ export function ListSheet({
     settings.showDifficulty ? [96, '96px'] : null,
     showFrequency ? [64, '64px'] : null,
     [118, '118px'], // count
-    [190, '190px'], // confidence
+    [160, '160px'], // confidence
     [46, '46px'], // redo
     [50, '50px'], // favorite
     settings.showTopics ? [190, 'minmax(190px, 1fr)'] : null,
@@ -398,79 +413,63 @@ export function ListSheet({
     ['lastDone', 'Last solved'],
   ]
 
+  useEffect(() => {
+    if (!selectedId) return
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && setSelectedId(null)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selectedId])
+
+  const topicOptions = useMemo(() => [{ value: 'all', label: 'All topics' }, ...topics.map((tag) => ({ value: tag, label: tag }))], [topics])
+  const topNOptions = useMemo(
+    () => [
+      { value: 0, label: 'All questions' },
+      ...[25, 50, 100, 150, 200, 300]
+        .filter((n) => n < list.questionIds.length)
+        .map((n) => ({ value: n, label: `Top ${n}${hasFrequency ? ' by frequency' : ''}` })),
+    ],
+    [hasFrequency, list.questionIds.length],
+  )
+
   return (
     <>
-      <section className="command-band sheet-filters">
-        <div className="search-box">
-          <Search size={18} />
-          <input placeholder="Search questions, topics, aliases..." value={query} onChange={(event) => setQuery(event.target.value)} />
-        </div>
-        <select value={status} onChange={(event) => setStatus(event.target.value as StatusFilter)} aria-label="Filter by status">
-          <option value="all">Any status</option>
-          <option value="todo">To do</option>
-          <option value="done">Done</option>
-          <option value="redo">To redo</option>
-          <option value="favorite">Favorites</option>
-        </select>
-        <select value={difficulty} onChange={(event) => setDifficulty(event.target.value as typeof difficulty)} aria-label="Filter by difficulty">
-          <option value="all">Any difficulty</option>
-          <option>Easy</option>
-          <option>Medium</option>
-          <option>Hard</option>
-        </select>
-        <select value={topic} onChange={(event) => setTopic(event.target.value)} aria-label="Filter by topic">
-          <option value="all">All topics</option>
-          {topics.map((tag) => (
-            <option key={tag}>{tag}</option>
-          ))}
-        </select>
-        <select value={confidence} onChange={(event) => setConfidence(event.target.value as Confidence | 'all')} aria-label="Filter by confidence">
-          <option value="all">All confidence</option>
-          {confidenceLevels.map((level) => (
-            <option key={level}>{level}</option>
-          ))}
-        </select>
-      </section>
-
-      <section className="table-section">
-        <div className="table-heading">
-          <div>
-            {editing && canEdit && !list.source ? (
-              <input className="list-name-editor" value={list.name} onChange={(event) => renameList(list.id, event.target.value)} aria-label="Edit list name" />
-            ) : (
-              <h2>{list.name}</h2>
-            )}
-            <p>
-              {completion.done} done, {completion.total - completion.done} remaining, {completion.percent}% complete
-              {redoCount > 0 && `, ${redoCount} to redo`}
-            </p>
-          </div>
-          <div className="heading-actions">
+      <section className="sheet-head">
+        {editing && canEdit && !list.source && (
+          <input className="field list-name-editor" value={list.name} onChange={(event) => renameList(list.id, event.target.value)} aria-label="Edit list name" />
+        )}
+        <div className="toolbar">
+          <span className="muted">
+            {completion.done} done · {completion.total - completion.done} remaining · {completion.percent}% complete
+            {redoCount > 0 && ` · ${redoCount} to redo`}
+          </span>
+          <div className="page-actions" style={{ marginLeft: 'auto' }}>
             {list.source?.kind === 'github' && refreshList && (
-              <button type="button" className="secondary-button" disabled={refreshing} onClick={() => refreshList(list.id)} title="Re-download this list from GitHub; your progress is kept">
-                <RefreshCw size={16} className={clsx(refreshing && 'spin')} />
-                {refreshing ? 'Refreshing' : 'Refresh from source'}
+              <button type="button" className="btn btn-quiet" disabled={refreshing} onClick={() => refreshList(list.id)} title="Re-download this list from GitHub; your progress is kept">
+                <RefreshCw size={15} className={clsx(refreshing && 'spin')} />
+                {refreshing ? 'Refreshing' : 'Refresh'}
               </button>
             )}
             {canEdit && (
-              <button type="button" className={clsx('secondary-button', editing && 'active')} onClick={() => setEditing(!editing)}>
-                <Pencil size={16} />
-                {editing ? 'Done editing' : 'Edit list'}
+              <button type="button" className={clsx('btn btn-quiet', editing && 'is-on')} onClick={() => setEditing(!editing)}>
+                <Pencil size={15} />
+                {editing ? 'Done editing' : 'Edit'}
               </button>
             )}
             {canEdit && (
-              <button type="button" className="danger-button" onClick={() => deleteList(list.id)}>
-                <Trash2 size={16} />
-                Delete list
+              <button type="button" className="btn btn-danger" onClick={() => deleteList(list.id)}>
+                <Trash2 size={15} />
+                Delete
               </button>
             )}
           </div>
         </div>
-
+        <div className="bar" role="progressbar" aria-valuenow={completion.percent} aria-valuemin={0} aria-valuemax={100} aria-label="List completion">
+          <span style={{ width: `${completion.percent}%` }} />
+        </div>
         {list.source && (
-          <div className="source-strip">
-            {list.company && <span className="source-chip">{list.company}</span>}
-            {list.period && <span className="source-chip">{list.period}</span>}
+          <div className="source-line">
+            {list.company && <span className="chip">{list.company}</span>}
+            {list.period && <span className="chip">{list.period}</span>}
             {list.source.url ? (
               <a href={list.source.url} target="_blank" rel="noreferrer">
                 {list.source.repo ?? list.source.url}
@@ -484,119 +483,108 @@ export function ListSheet({
             <span title={list.importedAt}>Imported {formatDay(list.importedAt)}</span>
           </div>
         )}
+      </section>
 
-        <div className="progress-track" aria-label={`${completion.percent}% complete`}>
-          <span style={{ width: `${completion.percent}%`, background: list.color }} />
+      <section className="sheet-tools" aria-label="Filters">
+        <div className="search">
+          <Search size={16} />
+          <input placeholder="Search questions, topics, aliases" aria-label="Search questions" value={query} onChange={(event) => setQuery(event.target.value)} />
         </div>
+        <Select label="Status" value={status} onChange={setStatus} options={statusOptions} />
+        <Select label="Difficulty" value={difficulty} onChange={setDifficulty} options={difficultyOptions} />
+        <Select label="Topic" value={topic} onChange={setTopic} options={topicOptions} />
+        <Select label="Confidence" value={confidence} onChange={setConfidence} options={confidenceFilterOptions} />
+      </section>
 
-        <div className="table-tools">
-          <label>
-            Sort by
-            <select
-              value={sortKey}
-              onChange={(event) => {
-                const next = event.target.value as SortKey
-                setSortKey(next)
-                setDescending(next === 'frequency' || next === 'acceptance' || next === 'lastDone')
-              }}
-            >
-              {sortOptions.map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="button" className="secondary-button" onClick={() => setDescending(!descending)}>
-            {descending ? 'Descending' : 'Ascending'}
+      <section className="sheet-tools" aria-label="Sorting">
+        <Select
+          label="Sort"
+          prefix
+          value={sortKey}
+          options={sortOptions.map(([value, label]) => ({ value, label }))}
+          onChange={(next) => {
+            setSortKey(next)
+            setDescending(next === 'frequency' || next === 'acceptance' || next === 'lastDone')
+          }}
+        />
+        <button type="button" className="btn" onClick={() => setDescending(!descending)} aria-label={descending ? 'Sorted descending' : 'Sorted ascending'} title="Reverse the order">
+          {descending ? <ArrowDown size={15} /> : <ArrowUp size={15} />}
+          {descending ? 'Descending' : 'Ascending'}
+        </button>
+        {list.questionIds.length > 25 && <Select label="Show" prefix value={topN} onChange={setTopN} options={topNOptions} />}
+        <span className="count">
+          {visible.length} of {list.questionIds.length} questions
+        </span>
+      </section>
+
+      <div className={clsx('question-table', settings.compactMode && 'compact')} style={{ ['--row-min' as string]: `${minWidth}px` }}>
+        <div className="table-row table-header" style={{ gridTemplateColumns: columns }}>
+          <span>Done</span>
+          <span>Question</span>
+          <span>Links</span>
+          {settings.showDifficulty && <span>Difficulty</span>}
+          {showFrequency && <span>Freq.</span>}
+          <span>Count</span>
+          <span>Confidence</span>
+          <span>Redo</span>
+          <span>Fav</span>
+          {settings.showTopics && <span>Topics</span>}
+          {settings.showNotes && <span>Notes</span>}
+        </div>
+        {visible.length === 0 ? (
+          <div className="empty-state">
+            <Upload size={22} />
+            <strong>No questions match this view</strong>
+            <span>{list.questionIds.length ? 'Relax your filters.' : 'Import a list or add a question below.'}</span>
+          </div>
+        ) : (
+          visible.slice(0, limit).map((id) => (
+            <QuestionRow
+              key={id}
+              question={questions[id]}
+              progress={progressMap[id] ?? createProgress()}
+              entry={entries?.[id]}
+              columns={columns}
+              showFrequency={showFrequency}
+              settings={settings}
+              selected={selectedId === id}
+              editing={editing && canEdit}
+              listId={list.id}
+              listName={list.name}
+              handlers={handlers}
+              onSelect={setSelectedId}
+              onRemove={removeQuestionFromList}
+            />
+          ))
+        )}
+      </div>
+      {visible.length > limit && (
+        <div className="show-more">
+          <button type="button" className="btn" onClick={() => setLimit(limit + PAGE)}>
+            Show {Math.min(PAGE, visible.length - limit)} more ({visible.length - limit} hidden)
           </button>
-          {list.questionIds.length > 25 && (
-            <label>
-              Show
-              <select value={topN} onChange={(event) => setTopN(Number(event.target.value))}>
-                <option value={0}>All questions</option>
-                {[25, 50, 100, 150, 200, 300].filter((n) => n < list.questionIds.length).map((n) => (
-                  <option key={n} value={n}>
-                    Top {n}{hasFrequency ? ' by frequency' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <span className="result-count">
-            {visible.length} of {list.questionIds.length} questions
-          </span>
         </div>
+      )}
 
-        <div className="question-table" style={{ ['--row-min' as string]: `${minWidth}px` }}>
-          <div className="table-row table-header" style={{ gridTemplateColumns: columns }}>
-            <span>Done</span>
-            <span>Question</span>
-            <span>Links</span>
-            {settings.showDifficulty && <span>Difficulty</span>}
-            {showFrequency && <span>Freq.</span>}
-            <span>Count</span>
-            <span>Confidence</span>
-            <span>Redo</span>
-            <span>Fav</span>
-            {settings.showTopics && <span>Topics</span>}
-            {settings.showNotes && <span>Notes</span>}
-          </div>
-          {visible.length === 0 ? (
-            <div className="empty-state">
-              <Upload size={22} />
-              <strong>No questions match this view.</strong>
-              <span>{list.questionIds.length ? 'Relax your filters.' : 'Import a list or add a question below.'}</span>
-            </div>
-          ) : (
-            visible.slice(0, limit).map((id) => (
-              <QuestionRow
-                key={id}
-                question={questions[id]}
-                progress={progressMap[id] ?? createProgress()}
-                entry={entries?.[id]}
-                columns={columns}
-                showFrequency={showFrequency}
-                settings={settings}
-                selected={selectedId === id}
-                editing={editing && canEdit}
-                listId={list.id}
-                listName={list.name}
-                handlers={handlers}
-                onSelect={setSelectedId}
-                onRemove={removeQuestionFromList}
-              />
-            ))
-          )}
+      {(custom || list.id === 'dashboard') && (
+        <div className="add-question">
+          <strong>Add a question</strong>
+          <input className="field" placeholder="Title" aria-label="Question title" value={manualTitle} onChange={(event) => setManualTitle(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && submitManual()} />
+          <input className="field" placeholder="Link (optional)" aria-label="Question link" value={manualLink} onChange={(event) => setManualLink(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && submitManual()} />
+          <button type="button" className="btn btn-primary" onClick={submitManual}>
+            <Plus size={16} />
+            Add
+          </button>
         </div>
-        {visible.length > limit && (
-          <div className="show-more">
-            <button type="button" className="secondary-button" onClick={() => setLimit(limit + PAGE)}>
-              Show {Math.min(PAGE, visible.length - limit)} more ({visible.length - limit} hidden)
-            </button>
-          </div>
-        )}
+      )}
 
-        {(custom || list.id === 'dashboard') && (
-          <div className="add-question-row">
-            <strong>Add a question</strong>
-            <input placeholder="Title" value={manualTitle} onChange={(event) => setManualTitle(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && submitManual()} />
-            <input placeholder="Link (optional)" value={manualLink} onChange={(event) => setManualLink(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && submitManual()} />
-            <button type="button" onClick={submitManual}>
-              <Plus size={17} />
-              Add
-            </button>
-          </div>
-        )}
-
-        {selected && selectedProgress && (
-          <aside className="question-details">
-            <div className="details-heading">
-              <div>
-                <p className="eyebrow">Question details</p>
-                <h2>{selected.title}</h2>
-              </div>
-              <button type="button" className="icon-button" onClick={() => setSelectedId(null)} aria-label="Close details">
+      {selected && selectedProgress && (
+        <>
+          <div className="drawer-scrim" onClick={() => setSelectedId(null)} />
+          <aside className="question-details" role="dialog" aria-label={`Details for ${selected.title}`}>
+            <div className="details-head">
+              <h2>{selected.title}</h2>
+              <button type="button" className="icon-btn" onClick={() => setSelectedId(null)} aria-label="Close details">
                 <X size={18} />
               </button>
             </div>
@@ -646,40 +634,39 @@ export function ListSheet({
             <div className="details-section">
               <h3>Topics</h3>
               <div className="topic-list">
-                {selected.tags.length ? selected.tags.map((tag) => <span key={tag}>{tag}</span>) : <span>None</span>}
+                {selected.tags.length ? selected.tags.map((tag) => <span className="chip" key={tag}>{tag}</span>) : <span className="muted">None</span>}
               </div>
             </div>
             <div className="details-section">
               <h3>Companies</h3>
-              <div className="topic-list company-tags">
-                {(selected.companies ?? []).length ? selected.companies.map((company) => <span key={company}>{company}</span>) : <span>None</span>}
+              <div className="topic-list">
+                {(selected.companies ?? []).length ? selected.companies.map((company) => <span className="chip" key={company}>{company}</span>) : <span className="muted">None</span>}
               </div>
             </div>
             <div className="details-section">
               <h3>Appears in lists</h3>
-              <div className="list-chip-row">
+              <div className="topic-list">
                 {containingLists.map((item) => (
-                  <span key={item.id}>{item.company && item.period ? `${item.company} · ${item.period}` : item.name}</span>
+                  <span className="chip" key={item.id}>{item.company && item.period ? `${item.company} · ${item.period}` : item.name}</span>
                 ))}
               </div>
             </div>
             <div className="details-section">
               <h3>Links</h3>
-              <div className="detail-links">
-                <PlatformLinks question={selected} enabled={Object.fromEntries(platforms.map((p) => [p, true])) as Record<Platform, boolean>} />
-              </div>
+              <PlatformLinks question={selected} enabled={Object.fromEntries(platforms.map((p) => [p, true])) as Record<Platform, boolean>} />
             </div>
             <div className="details-section">
               <h3>Notes</h3>
               <textarea
                 value={selectedProgress.notes ?? ''}
                 onChange={(event) => handlers.updateNotes(selected.id, event.target.value)}
-                placeholder="Add notes, mistakes, approach, or revision cues..."
+                placeholder="Approach, mistakes, revision cues"
+                aria-label="Notes"
               />
             </div>
           </aside>
-        )}
-      </section>
+        </>
+      )}
     </>
   )
 }

@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react'
 import clsx from 'clsx'
-import { Building2, ChevronRight, ExternalLink, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
+import { Building2, ExternalLink, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { listCompletion, virtualCompanyList } from '../tracker'
 import type { CompanySummary } from '../tracker'
 import { formatDay, timeAgo } from '../ui'
+import { parsePeriod } from '../structure'
 import type { QuestionList, TrackerState } from '../types'
 import { ImportPanel } from './ImportPanel'
+import { Select } from './Select'
 import type { ImportedListPayload } from './ImportPanel'
 
 type CompaniesProps = {
@@ -15,6 +17,14 @@ type CompaniesProps = {
 }
 
 type CompanySort = 'lists' | 'questions' | 'name' | 'progress' | 'updated'
+
+const companySortOptions: { value: CompanySort; label: string }[] = [
+  { value: 'lists', label: 'Most lists' },
+  { value: 'questions', label: 'Most questions' },
+  { value: 'updated', label: 'Recently updated' },
+  { value: 'progress', label: 'Most complete' },
+  { value: 'name', label: 'Name' },
+]
 
 export function CompaniesView({ companies, open, onImport }: CompaniesProps) {
   const [query, setQuery] = useState('')
@@ -44,27 +54,18 @@ export function CompaniesView({ companies, open, onImport }: CompaniesProps) {
   return (
     <>
       <ImportPanel onImport={onImport} />
-      <section className="company-grid-controls">
-        <div className="search-box">
-          <Search size={18} />
-          <input placeholder="Search companies..." value={query} onChange={(event) => setQuery(event.target.value)} />
+      <section className="toolbar">
+        <div className="search">
+          <Search size={16} />
+          <input placeholder="Search companies" aria-label="Search companies" value={query} onChange={(event) => setQuery(event.target.value)} />
         </div>
-        <label>
-          Sort by
-          <select value={sort} onChange={(event) => setSort(event.target.value as CompanySort)}>
-            <option value="lists">Most lists</option>
-            <option value="questions">Most questions</option>
-            <option value="updated">Recently updated</option>
-            <option value="progress">Most complete</option>
-            <option value="name">Name</option>
-          </select>
-        </label>
+        <Select label="Sort" prefix value={sort} onChange={setSort} options={companySortOptions} />
       </section>
       {companies.length === 0 ? (
         <div className="empty-state">
           <Building2 size={22} />
-          <strong>No companies yet.</strong>
-          <span>Paste a GitHub link to a company-wise list repo above, for example a repo with one folder per company.</span>
+          <strong>No companies yet</strong>
+          <span>Paste a GitHub link to a company-wise repo above. Folders become companies and time windows become filters.</span>
         </div>
       ) : (
         <div className="company-grid">
@@ -72,30 +73,25 @@ export function CompaniesView({ companies, open, onImport }: CompaniesProps) {
             const percent = company.questionIds.length ? Math.round((company.done / company.questionIds.length) * 100) : 0
             return (
               <button type="button" key={company.slug} className="company-card" onClick={() => open(`/company/${company.slug}`)}>
-                <div className="company-card-head">
+                <span className="head">
                   <strong>{company.name}</strong>
-                  <ChevronRight size={18} />
-                </div>
-                <div className="company-card-stats">
-                  <span>
-                    <b>{company.listIds.length}</b> list{company.listIds.length === 1 ? '' : 's'}
-                  </span>
-                  <span>
-                    <b>{company.questionIds.length}</b> questions
-                  </span>
-                  {company.redo > 0 && (
+                  <span className="meta">
                     <span>
-                      <b>{company.redo}</b> to redo
+                      {company.listIds.length} list{company.listIds.length === 1 ? '' : 's'}
                     </span>
-                  )}
-                </div>
-                <div className="progress-track">
+                    <span>{company.questionIds.length} questions</span>
+                    {company.redo > 0 && <span>{company.redo} to redo</span>}
+                  </span>
+                </span>
+                <span className="bar" aria-hidden>
                   <span style={{ width: `${percent}%` }} />
-                </div>
-                <small>
-                  {company.done} done ({percent}%)
-                  {company.lastUpdated ? ` · updated ${timeAgo(company.lastUpdated)}` : ''}
-                </small>
+                </span>
+                <span className="foot">
+                  <span>
+                    {company.done} done · {percent}%
+                  </span>
+                  {company.lastUpdated && <span>{timeAgo(company.lastUpdated)}</span>}
+                </span>
               </button>
             )
           })}
@@ -105,7 +101,17 @@ export function CompaniesView({ companies, open, onImport }: CompaniesProps) {
   )
 }
 
-type ListSort = 'updated' | 'imported' | 'questions' | 'remaining' | 'progress' | 'name'
+type ListSort = 'updated' | 'imported' | 'questions' | 'remaining' | 'progress' | 'name' | 'window'
+
+const listSortOptions: { value: ListSort; label: string }[] = [
+  { value: 'window', label: 'Time window' },
+  { value: 'updated', label: 'Recently updated' },
+  { value: 'imported', label: 'Recently imported' },
+  { value: 'questions', label: 'Most questions' },
+  { value: 'remaining', label: 'Most left to do' },
+  { value: 'progress', label: 'Most complete' },
+  { value: 'name', label: 'Name' },
+]
 
 type CompanyProps = {
   company: CompanySummary
@@ -118,14 +124,16 @@ type CompanyProps = {
 }
 
 export function CompanyView({ company, state, open, onImport, deleteList, refreshList, refreshingIds }: CompanyProps) {
-  const [sort, setSort] = useState<ListSort>('updated')
+  const [sort, setSort] = useState<ListSort>('window')
   const [query, setQuery] = useState('')
   const [period, setPeriod] = useState('all')
   const [source, setSource] = useState('all')
   const [adding, setAdding] = useState(false)
 
   const lists = company.listIds.map((id) => state.lists[id]).filter(Boolean)
-  const periods = Array.from(new Set(lists.map((list) => list.period).filter(Boolean) as string[]))
+  const periods = Array.from(new Set(lists.map((list) => list.period).filter(Boolean) as string[])).sort(
+    (a, b) => (parsePeriod(a)?.rank ?? 5e8) - (parsePeriod(b)?.rank ?? 5e8) || a.localeCompare(b),
+  )
   const sources = Array.from(new Set(lists.map((list) => list.source?.repo ?? list.source?.fileName ?? 'Manual')))
   const everything = virtualCompanyList(state, company.name)
 
@@ -153,113 +161,99 @@ export function CompanyView({ company, state, open, onImport, deleteList, refres
             return completion(b).percent - completion(a).percent
           case 'name':
             return a.name.localeCompare(b.name)
+          case 'window':
+            return (
+              (parsePeriod(a.period ?? '')?.rank ?? 5e8) - (parsePeriod(b.period ?? '')?.rank ?? 5e8) ||
+              (b.sourceUpdatedAt ?? '').localeCompare(a.sourceUpdatedAt ?? '')
+            )
           default:
             return (b.sourceUpdatedAt ?? b.importedAt ?? '').localeCompare(a.sourceUpdatedAt ?? a.importedAt ?? '')
         }
       })
   }, [lists, period, query, sort, source, state.progress])
 
-  const renderCard = (list: QuestionList, virtual = false) => {
+  const renderRow = (list: QuestionList, virtual = false) => {
     const completion = listCompletion(list, state.progress)
     const redo = list.questionIds.filter((id) => state.progress[id]?.redo).length
     const origin = list.source?.repo ?? list.source?.fileName
     return (
-      <div key={list.id} className={clsx('list-card', virtual && 'virtual')}>
-        <button type="button" className="list-card-main" onClick={() => open(`/list/${encodeURIComponent(list.id)}`)}>
-          <div className="list-card-title">
+      <div key={list.id} className="list-row">
+        <button type="button" className="list-row-main" onClick={() => open(`/list/${encodeURIComponent(list.id)}`)}>
+          <span className="list-row-title">
             <strong>{virtual ? list.name : (list.period ?? list.name)}</strong>
-            {origin && <span className="source-chip">{origin}</span>}
-          </div>
-          <div className="list-card-meta">
+            {origin && <span className="chip">{origin}</span>}
+          </span>
+          <span className="list-row-meta">
+            <span>{list.questionIds.length} questions</span>
             {!virtual && (
               <span title={list.sourceUpdatedAt}>
                 Updated {formatDay(list.sourceUpdatedAt ?? list.importedAt)} ({timeAgo(list.sourceUpdatedAt ?? list.importedAt)})
               </span>
             )}
-            <span>{list.questionIds.length} questions</span>
             {redo > 0 && <span>{redo} to redo</span>}
-          </div>
-          <div className="progress-track">
-            <span style={{ width: `${completion.percent}%`, background: list.color }} />
-          </div>
-          <small>
-            {completion.done}/{completion.total} done ({completion.percent}%)
-          </small>
+          </span>
         </button>
-        {!virtual && (
-          <div className="list-card-actions">
-            {list.source?.url && (
-              <a href={list.source.url} target="_blank" rel="noreferrer" title="Open source on GitHub" aria-label="Open source on GitHub">
-                <ExternalLink size={16} />
-              </a>
-            )}
-            {list.source?.kind === 'github' && (
-              <button type="button" onClick={() => refreshList(list.id)} title="Refresh from source" aria-label="Refresh from source">
-                <RefreshCw size={16} className={clsx(refreshingIds.includes(list.id) && 'spin')} />
-              </button>
-            )}
-            <button type="button" onClick={() => deleteList(list.id)} title="Remove list" aria-label="Remove list">
-              <Trash2 size={16} />
+        <div className="list-row-progress">
+          <span className="bar" aria-hidden>
+            <span style={{ width: `${completion.percent}%` }} />
+          </span>
+          <span>
+            {completion.done}/{completion.total} done · {completion.percent}%
+          </span>
+        </div>
+        <div className="list-row-actions">
+          {!virtual && list.source?.url && (
+            <a href={list.source.url} target="_blank" rel="noreferrer" title="Open source on GitHub" aria-label="Open source on GitHub">
+              <ExternalLink size={15} />
+            </a>
+          )}
+          {!virtual && list.source?.kind === 'github' && (
+            <button type="button" className="icon-btn" onClick={() => refreshList(list.id)} title="Refresh from source" aria-label="Refresh from source">
+              <RefreshCw size={15} className={clsx(refreshingIds.includes(list.id) && 'spin')} />
             </button>
-          </div>
-        )}
+          )}
+          {!virtual && (
+            <button type="button" className="icon-btn" onClick={() => deleteList(list.id)} title="Remove list" aria-label="Remove list">
+              <Trash2 size={15} />
+            </button>
+          )}
+        </div>
       </div>
     )
   }
 
+  const periodOptions = [{ value: 'all', label: 'Any time window' }, ...periods.map((item) => ({ value: item, label: item }))]
+  const sourceOptions = [{ value: 'all', label: 'Any source' }, ...sources.map((item) => ({ value: item, label: item }))]
+  const showEverything = everything.questionIds.length > 0 && !query && period === 'all' && source === 'all'
+
   return (
     <>
-      <section className="company-summary">
-        <span>
-          <b>{lists.length}</b> lists
+      <div className="toolbar">
+        <span className="muted">
+          {lists.length} list{lists.length === 1 ? '' : 's'} · {company.questionIds.length} distinct questions · {company.done} done
+          {company.redo > 0 ? ` · ${company.redo} to redo` : ''}
         </span>
-        <span>
-          <b>{company.questionIds.length}</b> distinct questions
-        </span>
-        <span>
-          <b>{company.done}</b> done
-        </span>
-        <span>
-          <b>{company.redo}</b> to redo
-        </span>
-        <button type="button" onClick={() => setAdding(!adding)}>
+        <button type="button" className={clsx('btn', adding && 'is-on')} style={{ marginLeft: 'auto' }} onClick={() => setAdding(!adding)}>
           <Plus size={16} />
           {adding ? 'Close import' : `Add a ${company.name} list`}
         </button>
-      </section>
+      </div>
       {adding && <ImportPanel company={company.name} onImport={onImport} />}
 
-      <section className="command-band company-list-filters">
-        <div className="search-box">
-          <Search size={18} />
-          <input placeholder="Filter lists..." value={query} onChange={(event) => setQuery(event.target.value)} />
+      <div className="toolbar">
+        <div className="search">
+          <Search size={16} />
+          <input placeholder="Filter lists" aria-label="Filter lists" value={query} onChange={(event) => setQuery(event.target.value)} />
         </div>
-        <select value={sort} onChange={(event) => setSort(event.target.value as ListSort)} aria-label="Sort lists">
-          <option value="updated">Sort: most recently updated</option>
-          <option value="imported">Sort: recently imported</option>
-          <option value="questions">Sort: most questions</option>
-          <option value="remaining">Sort: most left to do</option>
-          <option value="progress">Sort: most complete</option>
-          <option value="name">Sort: name</option>
-        </select>
-        <select value={period} onChange={(event) => setPeriod(event.target.value)} aria-label="Filter by time window">
-          <option value="all">Any time window</option>
-          {periods.map((item) => (
-            <option key={item}>{item}</option>
-          ))}
-        </select>
-        <select value={source} onChange={(event) => setSource(event.target.value)} aria-label="Filter by source">
-          <option value="all">Any source</option>
-          {sources.map((item) => (
-            <option key={item}>{item}</option>
-          ))}
-        </select>
-      </section>
+        <Select label="Sort" prefix value={sort} onChange={setSort} options={listSortOptions} />
+        {periods.length > 0 && <Select label="Time window" value={period} onChange={setPeriod} options={periodOptions} />}
+        {sources.length > 1 && <Select label="Source" value={source} onChange={setSource} options={sourceOptions} />}
+      </div>
 
-      <div className="list-card-grid">
-        {shown.map((list) => renderCard(list))}
-        {everything.questionIds.length > 0 && !query && period === 'all' && source === 'all' && renderCard(everything, true)}
-        {shown.length === 0 && <p className="empty-copy">No lists match. Add one with the button above.</p>}
+      <div className="panel list-rows">
+        {shown.map((list) => renderRow(list))}
+        {showEverything && renderRow(everything, true)}
+        {shown.length === 0 && !showEverything && <p className="empty-copy" style={{ padding: '18px 22px' }}>No lists match. Add one with the button above.</p>}
       </div>
     </>
   )

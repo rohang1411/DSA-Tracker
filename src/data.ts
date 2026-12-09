@@ -34,6 +34,11 @@ export const defaultSettings: Settings = {
     status: 'idle',
     message: 'Not connected. Add a private repo and a token to sync between devices.',
   },
+  backup: {
+    enabled: false,
+    status: 'idle',
+    message: 'Not set up. Pick a file once and every change is saved to it automatically.',
+  },
   googleSheets: {
     spreadsheetUrl: '',
     spreadsheetId: '',

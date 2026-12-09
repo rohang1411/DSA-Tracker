@@ -1,7 +1,10 @@
 import { getGithubToken } from './storage'
-import { isKnownCompany, parseListText, parseXlsx, isXlsxName, slugify } from './importers'
+import { parseListText, parseXlsx, isXlsxName, slugify } from './importers'
 import type { ParsedList } from './importers'
-import { normalizeCompany } from './normalizers'
+import { detectStructure, describePath as describeStructurePath, isListPath, prettyPeriod } from './structure'
+import type { Layout, StructureResult } from './structure'
+import { getCachedDate, getCachedScan, loadLearned, putCachedDates, putCachedScan, rememberPatterns } from './patternCache'
+import type { CachedScan } from './patternCache'
 import type { ListSource } from './types'
 
 /**
@@ -43,7 +46,7 @@ export const parseGithubUrl = (input: string): GithubRef | null => {
   return null
 }
 
-const apiHeaders = (): HeadersInit => {
+export const apiHeaders = (): HeadersInit => {
   const token = getGithubToken()
   return {
     Accept: 'application/vnd.github+json',
@@ -51,16 +54,24 @@ const apiHeaders = (): HeadersInit => {
   }
 }
 
-export class GithubError extends Error {}
+export class GithubError extends Error {
+  /** Epoch ms after which a rate-limited request may be retried. */
+  retryAt?: number
+}
+
+const rateLimitError = (response: Response) => {
+  const reset = Number(response.headers.get('x-ratelimit-reset')) * 1000
+  const retryAfter = Number(response.headers.get('retry-after')) * 1000
+  const when = reset ? ` Try again after ${new Date(reset).toLocaleTimeString()}, or add a GitHub token in Settings to raise the limit.` : ''
+  const error = new GithubError(`GitHub rate limit reached.${when}`)
+  error.retryAt = reset || (retryAfter ? Date.now() + retryAfter : Date.now() + 60_000)
+  return error
+}
 
 export const githubFetch = async (url: string, init?: RequestInit) => {
   const response = await fetch(url, { ...init, headers: { ...apiHeaders(), ...init?.headers } })
-  if (response.ok) return response
-  if (response.status === 403 || response.status === 429) {
-    const reset = Number(response.headers.get('x-ratelimit-reset')) * 1000
-    const when = reset ? ` Try again after ${new Date(reset).toLocaleTimeString()}, or add a GitHub token in Settings to raise the limit.` : ''
-    throw new GithubError(`GitHub rate limit reached.${when}`)
-  }
+  if (response.ok || response.status === 304) return response
+  if (response.status === 403 || response.status === 429) throw rateLimitError(response)
   if (response.status === 404) throw new GithubError('Not found on GitHub. Check the URL (private repos need a token with read access).')
   throw new GithubError(`GitHub request failed (${response.status}).`)
 }
@@ -77,10 +88,14 @@ export type ListCandidate = {
   size: number
   company?: string
   period?: string
+  periodKey?: string
+  periodRank?: number
   /** Display name without extension or ordering prefix. */
   label: string
   /** Pre-checked in the picker. */
   recommended: boolean
+  /** Git blob id; identifies the file's content, so its upstream date can be cached. */
+  sha?: string
 }
 
 export type RepoScan = {
@@ -88,110 +103,98 @@ export type RepoScan = {
   repoPushedAt?: string
   candidates: ListCandidate[]
   truncated: boolean
-  /** True when the repo is laid out as one folder per company. */
+  /** True when the repo is laid out as one folder or file per company. */
   companyLayout: boolean
+  layout: Layout
+  companies: string[]
+  periods: StructureResult['periods']
+  /** True when the listing came from the local cache (GitHub answered 304 Not Modified). */
+  fromCache: boolean
+  /** Upstream dates by file path that are already known, so importing does not re-request them. */
+  knownDates: Record<string, string>
 }
 
-const listExtensions = /\.(csv|tsv|json|md|markdown|xlsx)$/i
-const ignoredFile = /^(license|licence|contributing|changelog|code_of_conduct|security|package(-lock)?|tsconfig.*|\.?eslintrc.*|manifest|composer|renovate|dependabot)\b/i
-const ignoredDir = /^(\.github|\.git|node_modules|docs?|assets|images?|scripts?|\.vscode|dist|build|src|test|tests)$/i
-const genericDir = /^(data|lists?|companies|company|company[-_ ]?wise|questions?|problems?|csv|files?|sheets?|leetcode|dsa|interview|interviews)$/i
+type TreeEntry = { path: string; type: string; size?: number; sha?: string }
 
-const periodLabels: [RegExp, string][] = [
-  [/^(all|alltime|all time|everything)$/i, 'All time'],
-  [/^(thirty days|30 days|1 month|one month|last month)$/i, 'Last 30 days'],
-  [/^(three months|3 months)$/i, 'Last 3 months'],
-  [/^(six months|6 months)$/i, 'Last 6 months'],
-  [/^(more than six months|older|6\+ months)$/i, 'More than 6 months ago'],
-  [/^(one year|1 year|12 months|year)$/i, 'Last year'],
-  [/^(two years|2 years)$/i, 'Last 2 years'],
-]
-
-export const prettyPeriod = (stem: string) => {
-  const cleaned = stem.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim()
-  return periodLabels.find(([pattern]) => pattern.test(cleaned))?.[1] ?? cleaned
-}
-
-/** "5. All" -> "All"; "amazon_alltime" -> stem tokens. */
-const stripOrder = (name: string) => name.replace(/^\d+\s*[.)_-]\s*/, '').trim()
-
-export const describePath = (path: string, repoName: string) => {
-  const segments = path.split('/')
-  const file = segments.at(-1) ?? path
-  const stem = stripOrder(file.replace(/\.[^.]+$/, ''))
-  const dirs = segments.slice(0, -1).filter((dir) => !ignoredDir.test(dir))
-  const parent = dirs.at(-1)
-
-  let company: string | undefined
-  let period: string | undefined
-  if (parent && !genericDir.test(parent) && !/^\d+$/.test(parent)) {
-    company = normalizeCompany(parent)
-    // "Amazon/Amazon.csv" has no separate period.
-    period = slugify(stem) === slugify(parent) || /^readme$/i.test(stem) ? undefined : prettyPeriod(stem)
-  } else {
-    // "amazon_alltime.csv", "Amazon.csv", "google-30-days.csv". Only trust the file name when it
-    // starts with a company we recognise; "NeetCode 150.csv" is a list, not a company.
-    const tokens = stem.split(/[_\s-]+/).filter(Boolean)
-    const two = tokens.slice(0, 2).join(' ')
-    const take = isKnownCompany(two) ? 2 : isKnownCompany(tokens[0] ?? '') ? 1 : 0
-    if (take) {
-      company = normalizeCompany(tokens.slice(0, take).join(' '))
-      const rest = tokens.slice(take).join(' ')
-      period = rest && !/^(list|lists|questions?|problems?|sheet|leetcode)$/i.test(rest) ? prettyPeriod(rest) : undefined
-    }
+/**
+ * One request lists the whole repo (or one sub-folder, via `ref:path`). It is sent with the cached ETag, so
+ * an unchanged repo costs a free 304 instead of a fresh listing.
+ */
+const fetchTree = async (target: GithubRef, ref: string, cached: CachedScan | undefined) => {
+  const subtree = target.kind === 'tree' && target.path ? `${ref}:${target.path}` : ref
+  const url = `https://api.github.com/repos/${target.owner}/${target.repo}/git/trees/${encodeURIComponent(subtree).replace(/%3A/g, ':').replace(/%2F/g, '/')}?recursive=1`
+  const response = await fetch(url, {
+    headers: { ...apiHeaders(), ...(cached?.etag ? { 'If-None-Match': cached.etag } : {}) },
+  })
+  if (response.status === 304 && cached) return { notModified: true as const }
+  if (!response.ok) {
+    if (response.status === 404 && subtree !== ref) return fetchTree({ ...target, kind: 'repo', path: '' }, ref, undefined)
+    if (response.status === 403 || response.status === 429) throw rateLimitError(response)
+    if (response.status === 404) throw new GithubError('Not found on GitHub. Check the URL (private repos need a token with read access).')
+    throw new GithubError(`GitHub request failed (${response.status}).`)
   }
-
-  // Single-list repos (README.md) take their company from a folder or from the repo name.
-  if (/^readme$/i.test(stem)) {
-    period = undefined
-    const fromFolder = parent && !genericDir.test(parent) ? normalizeCompany(parent) : undefined
-    const fromRepo = repoName.split(/[-_.\s]+/).find((token) => token && isKnownCompany(token))
-    company = fromFolder ?? (fromRepo ? normalizeCompany(fromRepo) : undefined)
-  }
-
-  return { company, period, label: period ? `${company ?? ''} · ${period}`.replace(/^ · /, '') : (company ?? stem) }
+  const body = (await response.json()) as { tree: TreeEntry[]; truncated?: boolean }
+  return { notModified: false as const, tree: body.tree, truncated: Boolean(body.truncated), etag: response.headers.get('etag') ?? undefined, subtree: subtree !== ref }
 }
 
 export const scanRepo = async (target: GithubRef): Promise<RepoScan> => {
-  const meta = await apiJson<{ default_branch: string; pushed_at?: string }>(`/repos/${target.owner}/${target.repo}`)
-  const ref = target.ref || meta.default_branch
-  const tree = await apiJson<{ tree: { path: string; type: string; size?: number }[]; truncated?: boolean }>(
-    `/repos/${target.owner}/${target.repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`,
+  const repoKey = `${target.owner}/${target.repo}@${target.ref || 'default'}:${target.kind === 'tree' ? target.path : ''}`.toLowerCase()
+  const cached = getCachedScan(repoKey)
+
+  // Repo metadata (default branch, last push) is fetched once and remembered with the listing.
+  let ref = target.ref || cached?.ref
+  let pushedAt = cached?.pushedAt
+  if (!cached) {
+    const meta = await apiJson<{ default_branch: string; pushed_at?: string }>(`/repos/${target.owner}/${target.repo}`)
+    ref = ref || meta.default_branch
+    pushedAt = meta.pushed_at
+  }
+  if (!ref) throw new GithubError('Could not work out the default branch of that repo.')
+
+  const pathPrefix = target.kind === 'tree' && target.path ? `${target.path}/` : ''
+  const result = await fetchTree(target, ref, cached)
+  let files: [string, number, string][]
+  let truncated: boolean
+  if (result.notModified && cached) {
+    files = cached.files
+    truncated = cached.truncated
+  } else if (!result.notModified) {
+    const prefix = result.subtree ? pathPrefix : ''
+    files = result.tree
+      .filter((entry) => entry.type === 'blob')
+      .map((entry): [string, number, string] => [`${prefix}${entry.path}`, entry.size ?? 0, entry.sha ?? ''])
+      .filter(([path]) => (target.kind === 'blob' ? path === target.path : path.startsWith(pathPrefix) && isListPath(path)))
+    truncated = result.truncated
+    putCachedScan(repoKey, { etag: result.etag, ref, pushedAt, files, truncated, at: new Date().toISOString() })
+  } else {
+    throw new GithubError('Unexpected empty response from GitHub.')
+  }
+
+  const structure = detectStructure(
+    files.map(([path, size]) => ({ path, size })),
+    { repoName: target.repo, learned: loadLearned() },
   )
+  rememberPatterns(`${target.owner}/${target.repo}`.toLowerCase(), structure.learned)
 
-  const prefix = target.kind === 'tree' && target.path ? `${target.path}/` : ''
-  const files = tree.tree.filter((entry) => {
-    if (entry.type !== 'blob') return false
-    if (target.kind === 'blob') return entry.path === target.path
-    if (prefix && !entry.path.startsWith(prefix)) return false
-    const segments = entry.path.split('/')
-    if (segments.slice(0, -1).some((dir) => ignoredDir.test(dir))) return false
-    const name = segments.at(-1) ?? ''
-    return listExtensions.test(name) && !ignoredFile.test(name)
+  const shaByPath = new Map(files.map(([path, , sha]) => [path, sha]))
+  const knownDates: Record<string, string> = {}
+  structure.assignments.forEach((item) => {
+    const sha = shaByPath.get(item.path)
+    const date = sha ? getCachedDate(dateCacheKey(target, item.path, sha)) : undefined
+    if (date) knownDates[item.path] = date
   })
-
-  const described = files.map((entry) => ({ entry, ...describePath(entry.path, target.repo) }))
-  const companies = new Set(described.map((item) => item.company).filter(Boolean))
-  const hasData = described.some((item) => !/^readme\./i.test(item.entry.path.split('/').at(-1) ?? ''))
-
-  const candidates: ListCandidate[] = described
-    .map((item) => ({
-      path: item.entry.path,
-      size: item.entry.size ?? 0,
-      company: item.company,
-      period: item.period,
-      label: item.label,
-      // READMEs are usually prose; only pre-select them when nothing else is there.
-      recommended: !/^readme\./i.test(item.entry.path.split('/').at(-1) ?? '') || !hasData,
-    }))
-    .sort((a, b) => (a.company ?? '').localeCompare(b.company ?? '') || a.path.localeCompare(b.path, undefined, { numeric: true }))
 
   return {
     ref: { ...target, ref },
-    repoPushedAt: meta.pushed_at,
-    candidates,
-    truncated: Boolean(tree.truncated),
-    companyLayout: companies.size > 2,
+    repoPushedAt: pushedAt,
+    candidates: structure.assignments.map(({ shape: _shape, ...item }) => ({ ...item, sha: shaByPath.get(item.path) })),
+    truncated,
+    companyLayout: structure.companies.length > 2,
+    layout: structure.layout,
+    companies: structure.companies,
+    periods: structure.periods,
+    fromCache: result.notModified,
+    knownDates,
   }
 }
 
@@ -218,6 +221,19 @@ export const fileUpdatedAt = async (ref: GithubRef, path: string, fallback?: str
   }
 }
 
+/** Dates are cached per file *and* content, since two files can share content but not history. */
+export const dateCacheKey = (ref: GithubRef, path: string, blobSha: string) => `${ref.owner}/${ref.repo}:${path}:${blobSha}`.toLowerCase()
+
+/** Git's own content id for a file (`git hash-object`): lets us recognise unchanged files without asking GitHub. */
+export const gitBlobSha = async (bytes: ArrayBuffer) => {
+  const header = new TextEncoder().encode(`blob ${bytes.byteLength}\0`)
+  const joined = new Uint8Array(header.length + bytes.byteLength)
+  joined.set(header)
+  joined.set(new Uint8Array(bytes), header.length)
+  const digest = await crypto.subtle.digest('SHA-1', joined)
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
 export type FetchedList = {
   parsed: ParsedList
   source: ListSource
@@ -230,23 +246,34 @@ export type FetchedList = {
 export const fetchList = async (
   ref: GithubRef & { ref: string },
   path: string,
-  options: { company?: string; period?: string; repoPushedAt?: string; skipDate?: boolean } = {},
+  options: { company?: string; period?: string; label?: string; repoPushedAt?: string; skipDate?: boolean; blobSha?: string; knownDate?: string } = {},
 ): Promise<FetchedList> => {
   const response = await fetch(rawUrl(ref, path))
   if (!response.ok) throw new GithubError(`Could not download ${path} (${response.status}).`)
 
   const described = describePath(path, ref.repo)
   const company = options.company ?? described.company
+  const bytes = await response.arrayBuffer()
   const parsed = isXlsxName(path)
-    ? parseXlsx(await response.arrayBuffer(), { company })
-    : parseListText(await response.text(), path, { company })
+    ? parseXlsx(bytes, { company })
+    : parseListText(new TextDecoder().decode(bytes), path, { company })
+
+  // The date only changes when the content does, so it is looked up by content id and asked of GitHub
+  // at most once per version of a file. Refreshing an unchanged list makes no API request at all.
+  const blobSha = options.blobSha ?? (await gitBlobSha(bytes).catch(() => undefined))
+  const dateKey = blobSha ? dateCacheKey(ref, path, blobSha) : undefined
+  let sourceUpdatedAt = options.knownDate ?? getCachedDate(dateKey)
+  if (!sourceUpdatedAt) {
+    sourceUpdatedAt = options.skipDate ? options.repoPushedAt : await fileUpdatedAt(ref, path, options.repoPushedAt)
+    if (!options.skipDate && dateKey && sourceUpdatedAt) putCachedDates({ [dateKey]: sourceUpdatedAt })
+  }
 
   return {
     parsed,
     company,
     period: options.period ?? described.period,
-    label: described.label,
-    sourceUpdatedAt: options.skipDate ? options.repoPushedAt : await fileUpdatedAt(ref, path, options.repoPushedAt),
+    label: options.label ?? described.label,
+    sourceUpdatedAt,
     source: {
       kind: 'github',
       url: `https://github.com/${ref.owner}/${ref.repo}/blob/${ref.ref}/${path}`,
@@ -278,3 +305,6 @@ export const mapLimit = async <T, R>(items: T[], limit: number, worker: (item: T
   )
   return results
 }
+
+export const describePath = describeStructurePath
+export { prettyPeriod }

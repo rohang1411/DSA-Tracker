@@ -21,8 +21,8 @@ Run `npm test`, `npm run lint` and `npm run build` before committing. TypeScript
 ## Where things are
 
 - Routes and screens: `docs/project-context.md` ("Site map"). Routing is hash-based in `src/App.tsx`.
-- Parsing lists: `src/importers.ts` (pure). GitHub access: `src/github.ts`. State transforms: `src/tracker.ts`. Sync: `src/sync.ts`. Persistence: `src/storage.ts`.
-- UI: `src/App.tsx` (shell, Dashboard, Settings), `src/components/*` (ImportPanel, CompanyViews, ListSheet). Styles: `src/App.css`, `src/company.css`; theme tokens in `src/index.css`.
+- Parsing lists: `src/importers.ts` (pure). Repo structure detection: `src/structure.ts` (pure); caches: `src/patternCache.ts`. GitHub access: `src/github.ts`. State transforms: `src/tracker.ts`. Sync: `src/sync.ts`. Persistence: `src/storage.ts`; file auto-backup: `src/backup.ts`.
+- UI: `src/App.tsx` (shell, state wiring), `src/components/*` (ImportPanel, CompanyViews, ListSheet, Dashboard, SettingsView, Select). Styles: tokens and themes in `src/index.css`, components in `src/App.css`, per-theme structure in `src/themes.css`.
 
 ## Rules that are easy to break
 
@@ -33,7 +33,9 @@ Run `npm test`, `npm run lint` and `npm run build` before committing. TypeScript
 5. **Normalise LeetCode URLs** with `normalizeUrl` so the same problem dedupes across sources.
 6. **Never put the GitHub token in state, exports, bundles, logs or commits.** It lives under its own `localStorage` key (`storage.ts`).
 7. Imported GitHub lists sync as references (repo/ref/path), so a list's `source` must stay accurate.
-8. New parsing or merge behaviour needs a test in `src/__tests__/`; use real header shapes (see `importers.test.ts`).
+8. New parsing or merge behaviour needs a test in `src/__tests__/`; use real header shapes (see `importers.test.ts`). New repo layouts or window names go in `structure.test.ts` as a fixture of paths.
+9. **Mind the GitHub API budget.** Never add per-file API calls to a scan or import; use the tree response, the ETag-conditional paths, and the date cache. Sync must stay at one request per edit batch and free (304) when idle. Auto work must back off on errors and rate limits.
+10. **UI uses tokens and shared classes only**; check every change in all four themes (Claude, Midnight, Terminal, Minimal). Use the custom `Select`, never a native `<select>`.
 
 ## Testing the UI
 

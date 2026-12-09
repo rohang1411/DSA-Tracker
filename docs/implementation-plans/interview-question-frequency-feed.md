@@ -19,8 +19,10 @@ Fits the current architecture: static site on GitHub Pages and localhost, local-
    - **Tier A, automatic and clean:** the GitHub dataset dumps (weekly snapshot, diffed to detect "newly reported"), plus optional low-volume APIs (X, Hacker News, GitHub search).
    - **Tier B, human-in-the-loop capture (the main source of truth):** Rohan reads a post on Blind, 1point3acres, Reddit, LeetCode Discuss, LinkedIn or Hack2Hire in his own browser, and sends it to the app with one click (in-app form, bookmarklet, or GitHub issue form). That is ToS-safe for automated access, handles login-walled sites, and is high quality. The cost is that volume depends on Rohan's effort.
    - **Tier C, optional and off by default:** adapters for sites whose terms forbid scraping. The plugin interface supports them, but they ship disabled and are Rohan's explicit call (section 15).
-4. **LLM use can be tiny.** Everything that can be decided with URLs, LeetCode slugs/ids, title and alias matching, lexical similarity and a small local embedding model (bge-small, CPU) is decided without an LLM. The LLM (Claude Haiku 5.5) is used only to (a) extract question statements from long free-text or Chinese posts, (b) judge the small grey zone of near-matches, and (c) write one-off catalogue glosses. Estimated cost: under about $1 per month at expected volume, with a hard monthly cap (section 9).
+4. **LLM use can be tiny.** Everything that can be decided with URLs, LeetCode slugs/ids, title and alias matching, lexical similarity and a small local embedding model (bge-small, CPU) is decided without an LLM. The LLM (Claude Haiku 5.5) is used only to (a) extract question statements from long free-text or Chinese posts, (b) judge the small grey zone of near-matches, and (c) write one-off catalogue glosses. Default cost is $0 (profile Z, no LLM); with the optional LLM fallback on, under about $1 per month at expected volume, with a hard monthly cap (sections 9 and 9.1).
 5. **Accuracy comes from asymmetric caution.** A wrong merge corrupts counts and is hard to notice; a missed merge is cheap to fix. So auto-merge requires a high-precision gate (calibrated classifier, margin over the runner-up, guard rules for sibling problems like "II/III", "min/max"), everything uncertain goes to a review queue in the app, and every decision is logged and reversible. Counts are *derived* from immutable reports, never incremented in place.
+
+6. **Second research pass (2026-12-09, section 2.5) changed two things.** (a) Every aggregator that publishes per-question report counts (Hack2Hire, HelloInterview with 14,766 reports, the 1point3acres bank) forbids scraping in its terms, so the pattern holds: no clean automatic route to them. (b) The biggest LLM saving is to move question extraction to **capture time**: when you clip a post, the app suggests questions with a rule-based matcher (no LLM) and you confirm in one click. That removes the LLM from the normal path entirely. The plan now has a **$0 profile** (no LLM, no paid API; only free Actions minutes) as the default, with the Haiku fallback as an opt-in (section 9.1).
 
 **Expect honest numbers.** With Tier A+B the number of reports per question will be small (single digits for most). The UI therefore shows report counts, number of independent sources, recency, and the LeetCode tag count side by side, and labels them as "reports", not "times asked".
 
@@ -103,6 +105,41 @@ From a model comparison read on 2026-12-09 ([supermemory ranking](https://superm
 ### 2.4 LLM pricing used for estimates
 
 From the Claude API reference available in this session (cached 2026-11-03; re-check before building): Claude Haiku 5.5 (`claude-haiku-5-5`) $0.10 input / $0.50 output per million tokens for prompts up to 100K; Message Batches 50% cheaper; prompt-cache reads about 0.1x input price; structured outputs via `output_config.format` (JSON schema). Claude Sonnet 5.5 (`claude-sonnet-5-5`) $2 / $10, used only as a rare escalation.
+
+### 2.5 Second research pass: more places to get questions, and free LLM options
+
+Added 2026-12-09 after the request to look wider. Same labels as above (Verified / Reported / Not verified).
+
+**More aggregators with per-question counts (all closed to scraping, so Tier B clipping only):**
+
+| Site | What it shows | Terms |
+| --- | --- | --- |
+| [HelloInterview community question database](https://www.hellointerview.com/community/questions) | Verified on the page: "14,766 total reports", per question "Reported by 123 users", "Last Asked Mid November, 2026", company, level and round tags. The richest recency+frequency display seen. | Verified, [Terms of Service](https://www.hellointerview.com/terms) 3.3: no software, automated agents or scripts "to generate automated searches, requests, or queries to (or to strip, scrape, or mine data from) the Site" (public search engines excepted); no copying, reproducing or downloading; no viewing "with the objective of laying groundwork for a similar or competitive... product". |
+| [InterviewSolver](https://interviewsolver.com/interview-questions) | "41,100+ real coding interview questions", per-company counts (Google 2,344, Amazon 2,011...). Looks like the same LeetCode company tags again, not independent reports. | Not checked. Treat as derived, not a new signal. |
+| [GeeksforGeeks interview experiences](https://www.geeksforgeeks.org/interview-experiences/company-interview-corner/) | Large archive of per-company write-ups, India-heavy. | Not checked. Candidate for Tier B clipping, or Tier A if their terms allow it. |
+| [algofor2/bigtech-interview-insights](https://github.com/algofor2/bigtech-interview-insights) and a fork | GitHub repos claiming "frequency and trend insights typically locked behind paywalls" (15 stars, updated Jan/Feb 2026). | Provenance unclear and possibly derived from paywalled sites. Do not ingest without checking where the data comes from. |
+
+**More automatable, ToS-friendly sources (all low volume, none a substitute for the above):**
+
+| Source | Access | Notes |
+| --- | --- | --- |
+| Dev.to (Forem API) | Free public API listing articles by tag (`interview`, `leetcode`), also available as a typed provider in Firecrawl's catalogue | Blog-style experiences with real question text; needs the extraction step. Terms not read. |
+| Hashnode | Public GraphQL API | Same idea; terms not read. |
+| Hacker News, GitHub search, X | As in 2.2 | Unchanged. |
+| Hugging Face datasets | Searched ("interview questions leetcode", "interview experience") | Nothing useful: one 97-problem LeetCode list and two unrelated sets. No dataset of reported interview questions exists there. |
+| Google Alerts as a discovery feed | Idea: alerts for `"asked in interview" site:teamblind.com` etc. delivering new URLs without any scraping by us | **Not verified**: Google dropped RSS delivery from Alerts in 2013 and I could not confirm it is back. Email delivery would need a parser. Low priority. |
+| Common Crawl (historical backfill) | Free monthly web archives | Not researched; JS-rendered sites (LeetCode Discuss) are poorly covered; data is not recent. Backfill idea only. |
+
+**Free or near-free LLM options (only matter if an LLM is used at all):**
+
+| Option | Finding | Verdict |
+| --- | --- | --- |
+| GitHub Models (free inference inside Actions) | **Verified retired**: the [GitHub docs page](https://docs.github.com/en/github-models) says "As of July 30, 2026, GitHub Models has been fully retired... inference API [is] no longer available to any customer." | Not an option. Older guides still describe it. |
+| Gemini API free tier | Reported: free quota on Flash-Lite-class models at roughly 5 to 15 requests per minute; Google's pricing page lists free-tier input as free. **Verified in the [Gemini API Additional Terms](https://aistudio.google.com/docs/terms)**: on unpaid quota Google "uses the content you submit... and any generated responses to provide, improve, and develop Google products and services", and human reviewers may read inputs and outputs. | Usable as a zero-cost backend for rare calls, but captured posts would be sent to Google for training/review. Only for text you are comfortable sharing; not the default. |
+| Small local model on the Actions CPU runner (llama.cpp / ONNX, 1 to 2B parameters) | Not measured. CPU generation is slow (a few tokens per second is typical), so only for tens of short calls per run. | Possible Phase 2 spike if a no-key fallback is wanted; quality for pair judging is unproven. |
+| Claude Haiku 5.5 | $0.10 / $0.50 per MTok (section 2.4) | Cheapest paid path; cost in section 9. |
+
+**Takeaway.** No source gives the aggregators' counts cleanly. The better idea is not another source but a better *capture* step (section 6.3 step 0 and 11.2), which also makes the LLM unnecessary on the normal path.
 
 ---
 
@@ -306,6 +343,8 @@ Each adapter implements `fetchNew(since): AsyncIterable<RawItem>` and a contract
 
 A post can contain several rounds and questions, plus non-question text. Order of attempts, cheapest first:
 
+0. **Capture-time suggestion and human confirmation (no LLM).** When Rohan pastes or clips a post in the app, the same rule-based extractor (steps 1 to 3 below) runs *in the browser* against a small prebuilt catalogue index (about 3,500 titles plus aliases, a few hundred KB, shipped as a feed file). It pre-fills suggested questions as chips; Rohan confirms, removes, or types a name into a typeahead over the catalogue, and writes his own variation note in his own words. Rohan already read the post, so confirming takes seconds, and the result is the most accurate label in the whole pipeline. Mentions confirmed this way arrive with `method: 'human'` and skip steps 1 to 4 in the Action. Bulk imports and unattended posts (X, HN, Dev.to) still go through steps 1 to 4.
+
 1. **Explicit LeetCode references**: `leetcode.com/problems/<slug>`, "LC 146", "LeetCode #146", "lc146", "力扣 146", "leetcode 146". Resolved against the catalogue by slug/number, confidence 1.0. No further work.
 2. **Title/alias hits**: an Aho-Corasick (or trie) scan of the post for catalogue titles and aliases (about 3,500 titles plus curated aliases), with word-boundary and length guards (titles like "Subsets", "Coin Change" need an extra context rule: must appear within a quoted/capitalised span or after cue words like "asked", "question was", "problem:", "implement").
 3. **Question-shaped sentences**: split by round headers ("Round 1", "OA", "Phone screen", "第一轮"), bullet/numbered items, then keep sentences matching imperative/interrogative patterns ("Given...", "Design...", "Implement...", "Write a function...", "Find the...", "How would you...") with a small rule-based scorer. Output spans become *mentions* with `mentionText`.
@@ -383,7 +422,7 @@ Incremental clustering depends on arrival order. A monthly job re-clusters all n
 
 ## 8. LLM usage policy (budget-first)
 
-**Rule: LLM is a fallback with a budget, never in the hot path.**
+**Rule: LLM is a fallback with a budget, never in the hot path. Default profile: LLM off** (see 9.1). Everything in this section applies only when the LLM profile is switched on; with it off, the same cases go to the human capture/review path.
 
 | Use | When | Model | Mechanics |
 | --- | --- | --- | --- |
@@ -421,6 +460,29 @@ Assumptions (adjust after Phase 1 measures real volume): 300 reports/month reach
 Total expected: **well under $1 per month for the LLM**, capped at $3 by the budget guard, plus an optional capped X spend. Even 10x the assumed volume stays about $10. The LLM is not the main risk to this project; accuracy and source access are. The design still minimises calls because that was the requirement and because every avoided call is also one fewer failure mode.
 
 Build-time cost (the other kind of token spend): phases are sized so each can be built and tested in one focused session, test-first on pure functions, avoiding repeated full-suite runs.
+
+### 9.1 Cost today, cost profiles, and further savings
+
+**Cost today: $0.** Nothing is built or running; this PR only adds documents.
+
+Three profiles, chosen by config (`config/profile.json`), switchable any time because the file formats do not change:
+
+| Profile | LLM | Paid APIs | Monthly cost | What you lose |
+| --- | --- | --- | --- | --- |
+| **Z (default, recommended)** | Off | None | **$0** (free Actions minutes; verify quota) | No automatic extraction from unattended free-text posts or Chinese posts (they wait in the review queue until you confirm). No catalogue glosses, so matching of *descriptive-only* mentions relies on title, aliases, topics and embeddings of the mention. Most of this is recovered because capture-time confirmation (6.3 step 0) puts a human on every clipped post. |
+| L | Haiku 5.5 fallback behind the budget guard | None | about $0.1 to $1, hard cap $3 | Nothing; adds auto extraction, pair judging, glosses. |
+| L+X | As L | X API, capped | + up to $5 | Adds unattended X posts (low yield). |
+
+Further savings, in order of value:
+
+1. **Human at capture time instead of LLM extraction** (6.3 step 0): removes the largest LLM use and raises accuracy.
+2. **Tier A rows need no matching at all**: dataset rows already carry LeetCode links, so they resolve by slug (L0).
+3. **Process only what changed**: content-hash skips, idempotent outputs, conditional HTTP requests, and no run when `inbox/` and the datasets are unchanged. Typical run: under a minute of CPU.
+4. **Cache everything**: embeddings by text hash, LLM answers by prompt+input hash, pair decisions by pair hash; the review queue never asks the same question twice because decisions become aliases.
+5. **Batch and discount when the LLM is on**: Batch API (50% off), prompt caching for the fixed instructions, short inputs (excerpt + top-3 candidates only).
+6. **Local models only**: bge-small embeddings on CPU cost nothing; no paid embedding API.
+7. **Cheapest viable paid model first**: Haiku 5.5, with Sonnet 5.5 only on demand from the review UI.
+8. **Free LLM tiers are not a good default**: GitHub Models is retired and the Gemini free tier sends content to Google for training and human review (2.5).
 
 ---
 
@@ -595,12 +657,14 @@ Each phase is shippable on its own and ends with tests green (`npm test`, `npm r
 
 ## 17. Open decisions for Rohan (recommended option first)
 
-1. **Source policy. DECIDED (2026-12-09, Rohan): Tier A + Tier B only, Tier C stays off, and we email Hack2Hire and 1point3acres asking for an export or permission while we build.** Not chosen: also build a personal-use fetcher for one or two sites despite their terms (not recommended; reasons in section 15). A middle path is to email Hack2Hire and 1point3acres for an export.
+1. **Source policy. DECIDED (2026-12-09, Rohan): Tier A + Tier B only, Tier C stays off, and we email Hack2Hire and 1point3acres asking for an export or permission while we build.** Not chosen: also build a personal-use fetcher for one or two sites despite their terms (not recommended; reasons in section 15). The export email is optional and can be dropped; nothing in the build depends on a reply.
 2. **Pipeline language.** **Recommended: TypeScript in this repo, with the Phase 0 spike deciding.** Alternative: Python for the pipeline only.
 3. **Data repo and workflow location.** **Recommended: private repo `dsa-interview-feed`, workflow inside it (Option A).** Alternative: workflow in this public repo with a PAT.
 4. **Optional paid or low-yield sources (X, HN, GitHub search).** **Recommended: leave off until the capture flow has produced data**, then enable X with a $5/month cap if yield justifies it.
 5. **Reddit historical backfill.** **Recommended: skip for now**; revisit only if a legitimate archive is still available and licensed for this use.
 6. **Review burden.** The review queue is how accuracy is protected. Rohan should expect a few minutes a week early on. If that is too much, the fallback is to raise the review threshold (fewer auto merges, more duplicates in the list), not to lower it.
+7. **Page clipper.** A clip button that reads the page you are looking at (for example a Hack2Hire or HelloInterview company page with its counts) and fills the capture form automatically would save the most typing, because one click captures a whole page of aggregated counts. It is user-initiated, but it still copies content those sites' terms say may not be copied or scraped, so it is **grey, not clean**. **Recommended: ship only the paste-and-confirm form and the generic text clipper in v1**; add per-site page parsers later only if you decide the risk is acceptable for private, personal use.
+8. **LLM profile.** **Recommended: start on profile Z (no LLM, $0)** and switch to L only if the review queue gets tedious. Alternative: start on L from day one for roughly $0.1 to $1 a month.
 
 ---
 
@@ -643,8 +707,19 @@ The plan was reviewed twice after the first full draft, once as an AI/ML enginee
 | S12 | Pipeline language choice assumed to work. | Node ONNX embedding could be slow or fragile. | Phase 0 spike with an explicit fallback to Python behind the same file contract (16, 17). |
 | S13 | No operational visibility. | Cannot see cost, queue growth or auto-resolution rate. | `stats.json` run report surfaced in Settings; weekly audit sample (6.7, 11.2, 14.3). |
 
-### 18.3 What I could not verify (so you do not rely on it)
+### 18.3 Changes from the second research pass (budget-driven)
 
+| # | Finding | Fix |
+| --- | --- | --- |
+| B1 | Draft 2 still put an LLM on the normal path for free-text posts. For a user with no LLM budget that is the wrong default. | Capture-time rule-based suggestion plus human confirmation (6.3 step 0); LLM off by default (profile Z, 9.1). |
+| B2 | A "free LLM" fallback was assumed to exist. GitHub Models is retired (verified) and Gemini's free tier sends content to Google for training and human review (verified). | Removed GitHub Models from the options; free Gemini documented as a caveated, non-default choice (2.5). |
+| B3 | The source list was missing HelloInterview, the richest recency+frequency display found. Its terms also forbid scraping. | Added to 2.5; same Tier B treatment; email option widened. |
+| B4 | Catalogue glosses assumed an LLM. | Glosses are optional (profile Z skips them); human confirmation covers descriptive mentions. |
+| B5 | Page-level clipping was possible but not discussed as a terms question. | Listed as an explicit grey-area decision (17.7), off by default. |
+
+### 18.4 What I could not verify (so you do not rely on it)
+
+- Terms of GeeksforGeeks, Dev.to, Hashnode, InterviewSolver; whether Google Alerts still offers RSS; the quality and provenance of the `bigtech-interview-insights` repos; any measurement of local small-LLM speed.
 - The Reddit shutdown dates and RSS end date come from third-party write-ups that cite Reddit admin posts; I could not open the primary posts. Re-check before depending on or abandoning any Reddit path.
 - The 1point3acres terms of use, the Dev.to and GeeksforGeeks terms, and LeetCode's `robots.txt` were not read directly.
 - The licences of the GitHub dataset repos: none were visible on the pages read; treat the data as facts-only with attribution, as the app already does.
@@ -667,4 +742,5 @@ The plan was reviewed twice after the first full draft, once as an AI/ML enginee
 - Hacker News Algolia API: [example usage and limits](https://stackoverflow.com/questions/35928272/algolia-hacker-news-search-api-browse-endpoint)
 - GitHub Actions scheduling: [inactivity auto-disable](https://stackoverflow.com/questions/67184368/prevent-scheduled-github-actions-from-becoming-disabled), [troubleshooting guide](https://crondrive.com/guides/github-actions-schedule-not-running)
 - Embedding models: [model ranking](https://supermemory.ai/blog/best-open-source-embedding-models-benchmarked-and-ranked/), [bge-small benchmark write-up](https://adityarajsingh.com/best-local-embedding-model/), [evaluate-on-your-corpus caution](https://medium.com/@saliimranz12/embedding-models-compared-what-actually-matters-for-rag-f17881893901)
+- Second pass: [HelloInterview question database](https://www.hellointerview.com/community/questions), [HelloInterview Terms](https://www.hellointerview.com/terms), [InterviewSolver](https://interviewsolver.com/interview-questions), [GfG interview experiences](https://www.geeksforgeeks.org/interview-experiences/company-interview-corner/), [GitHub topic: interview-question-frequency](https://github.com/topics/interview-question-frequency), [GitHub Models retirement notice](https://docs.github.com/en/github-models), [Gemini API Additional Terms](https://aistudio.google.com/docs/terms), [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing), [Hugging Face dataset search](https://huggingface.co/datasets?search=interview)
 - Claude models and pricing: Claude API reference as cached on 2026-11-03 (Haiku 5.5, Sonnet 5.5, Batches discount, structured outputs); re-check at build time.

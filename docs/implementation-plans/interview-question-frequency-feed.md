@@ -595,7 +595,7 @@ Each phase is shippable on its own and ends with tests green (`npm test`, `npm r
 
 ## 17. Open decisions for Rohan (recommended option first)
 
-1. **Source policy.** **Recommended: Tier A + Tier B only (clean), Tier C stays off.** Alternative: also build a personal-use fetcher for one or two sites despite their terms (not recommended; reasons in section 15). A middle path is to email Hack2Hire and 1point3acres for an export.
+1. **Source policy. DECIDED (2026-12-09, Rohan): Tier A + Tier B only, Tier C stays off, and we email Hack2Hire and 1point3acres asking for an export or permission while we build.** Not chosen: also build a personal-use fetcher for one or two sites despite their terms (not recommended; reasons in section 15). A middle path is to email Hack2Hire and 1point3acres for an export.
 2. **Pipeline language.** **Recommended: TypeScript in this repo, with the Phase 0 spike deciding.** Alternative: Python for the pipeline only.
 3. **Data repo and workflow location.** **Recommended: private repo `dsa-interview-feed`, workflow inside it (Option A).** Alternative: workflow in this public repo with a PAT.
 4. **Optional paid or low-yield sources (X, HN, GitHub search).** **Recommended: leave off until the capture flow has produced data**, then enable X with a $5/month cap if yield justifies it.

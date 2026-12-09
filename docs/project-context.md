@@ -18,7 +18,7 @@ The app is a single page with hash routes (`#/...`), so it works on localhost an
 | `#/companies` | Companies index | `CompaniesView` in `src/components/CompanyViews.tsx` | Import panel (GitHub URL or file), company cards, search and sort. |
 | `#/company/<slug>` | Company page | `CompanyView` | The company's lists as cards. Sort by recently updated (default), recently imported, most questions, most left to do, most complete, name. Filter by time window and source repo. Includes a virtual "All <company> questions" card. |
 | `#/list/<id>` | List sheet | `ListSheet` in `src/components/ListSheet.tsx` | The tracking table: filters (status, difficulty, topic, confidence, top N), sort (source order, frequency, acceptance, name, ...), source strip with upstream date and "Refresh from source", details drawer with preserved source columns. Also used for custom lists, Favorites, and `company-all:<slug>`. |
-| `#/settings` | Settings | `SettingsView` in `src/App.tsx` | Theme, table columns, platforms, GitHub sync, progress file export/import, Google Sheets backup, full backup, reset. |
+| `#/settings` | Settings | `SettingsView` in `src/components/SettingsView.tsx` | Theme studio, saving and backup (browser, backup file, GitHub sync, manual copies), table columns, platforms, Google Sheets copy, reset. |
 
 Navigation chrome: sidebar (Dashboard, Companies, your top companies, custom lists, create list, Settings) and breadcrumbs on company and list pages.
 
@@ -31,18 +31,25 @@ src/
   types.ts              Domain types (Question, QuestionList, ListEntry, Progress, Settings, TrackerState, ...)
   data.ts               Platforms, confidence levels, default settings, empty initial state
   importers.ts          Pure list parsing: CSV/TSV/Markdown/JSON/XLSX -> ImportedQuestion[]
-  github.ts             GitHub URL parsing, repo scan, raw file download, upstream date, path -> company/period
+  github.ts             GitHub URL parsing, repo scan (one tree request, ETag-conditional), raw file download, upstream date
+  structure.ts          Pure structure detection: period vocabulary, layout shapes A-F, repeated-filter inference
+  patternCache.ts       Learned companies/filters, cached repo listings (ETag) and file dates, all in localStorage
+  backup.ts             File System Access auto-backup: file handle in IndexedDB, permission, read/write
   tracker.ts            Pure state transforms: importList, addQuestion, company summaries
-  sync.ts               SyncBundle build/merge/union, file export/import, private-repo sync over the GitHub contents API
+  sync.ts               SyncBundle build/merge/union, file export/import, private-repo sync (cached remote version, conditional reads, direct pushes)
   sheetsSync.ts         Legacy write-only Google Sheets export
   storage.ts            Split localStorage persistence, migration, GitHub token storage
   normalizers.ts        Topic and company name normalisation
   ui.ts                 Shared UI helpers (dates, platform icons, ranks)
   components/
-    ImportPanel.tsx     GitHub URL scan/pick/import + file upload
+    ImportPanel.tsx     GitHub URL scan/pick/import + file upload; shows the detected layout and time-window chips
     CompanyViews.tsx    CompaniesView and CompanyView
     ListSheet.tsx       Sheet table, filters, details drawer, memoised rows
-  App.css, company.css, index.css   Styles; theme tokens are in index.css
+    Select.tsx          Custom dropdown (portal listbox, keyboard, type-ahead); replaces every native <select>
+    Dashboard.tsx, SettingsView.tsx   Dashboard and Settings screens
+  index.css             Design tokens and the four themes (all colour, radius, type, density, motion variables)
+  App.css               Layout and components, written only against the tokens
+  themes.css            Per-theme structural rules (shapes, interactions, progress bars, caret...) 
   __tests__/            Vitest tests (parsers, import/merge, GitHub paths, sync)
 docs/project-context.md This file
 .github/workflows/deploy.yml   Build, test and publish to GitHub Pages
@@ -73,9 +80,26 @@ Entry points: `ImportPanel` (UI) -> `github.ts` (`parseGithubUrl`, `scanRepo`, `
 
 **GitHub URL.** Accepts a repo (`github.com/o/r`), a folder (`/tree/<ref>/<path>`), a file (`/blob/...`), a `raw.githubusercontent.com` link, or `owner/repo`. The browser calls `api.github.com` (one tree request) and `raw.githubusercontent.com`; both allow CORS, so this works from localhost and Pages with no backend. Anonymous API limit is 60 requests/hour per IP; the sync token, if set, is reused to raise it. Large repos (hundreds of company folders) are not auto-imported: the panel lists candidate files with a filter box and you tick what you want.
 
-**Company and period detection** (`describePath` in `github.ts`): `Amazon/5. All.csv` -> Amazon, "All time"; `amazon_alltime.csv` -> Amazon, "All time"; `data/amazon.csv` -> Amazon; `README.md` in a repo whose name contains a known company -> that company. The "Company" box overrides detection.
+**Structure detection** (`structure.ts`, pure). The scan reads the whole repo tree once and classifies every list file by *shape*, then reports the dominant layout:
 
-**Upstream date**: the last commit touching the file (`commits?path=`), falling back to the repo's `pushed_at`. This is what "most recently updated" sorts by.
+| Shape | Example | Company | Filter |
+| --- | --- | --- | --- |
+| A | `Amazon/thirty days/questions.csv` | folder | sub-folder |
+| B | `Amazon/3months.csv`, `Amazon/1. Thirty Days.csv` | folder | file name |
+| C | `30-days/amazon.csv` | file name | folder |
+| D | `amazon_alltime.csv`, `Goldman Sachs 6 months.csv`, `google3months.csv` | file name prefix | file name suffix |
+| E | `Amazon/Amazon.csv`, `Amazon/Easy.csv` | folder | file name (if it is not just the company) |
+| F | `data/amazon.csv` | file name | none |
+
+Each file is judged on its own, so mixed repos work; the repo-wide pass only decides which *uncertain* guesses to trust (an unknown flat name such as `zoho_all.csv` is a company when several names share several windows, or most names are known companies; `NeetCode 150.csv` is not a company). Wrapper folders (`data/`, `companies/`, `A-C/`) are skipped.
+
+Time windows are parsed semantically (`parsePeriod`): `thirty days`, `thirtydays`, `30-days`, `last_30_days`, `1 month`, `3months`, `threemonths`, `90 days`, `6mo`, `6+ months`, `more than six months`, `oneyear`, `12 months`, `alltime`, `overall`, with ordering prefixes (`1.`, `01_`). They normalise to one key (`30d`, `3m`, `6m`, `gt-6m`, `1y`, `all`) and label, with a sort rank. Names the vocabulary does not know but that recur under three or more company folders (`easy`, `recent`) are treated as filters too.
+
+**What is remembered** (`patternCache.ts`, all optional cache, safe to delete): company names and filter names learned from repos with a clear structure (so `bazco.csv` is a company in the next repo), the layout per repo, the compact file listing of the last four repos with its ETag, and upstream dates keyed by repo+path+content hash.
+
+**API budget.** First scan: 2 requests (repo metadata + one recursive `git/trees` call; a folder URL reads only that sub-tree via `ref:path`). Re-scan of an unchanged repo: 1 conditional request answered 304 (free). File contents come from `raw.githubusercontent.com` (not API-limited). A file's upstream date costs one `commits` request only the first time that content is seen (more than five files per import use the repo's push date instead); refreshing an unchanged list costs no API requests because the date is found by the file's git blob hash (`gitBlobSha`).
+
+**Upstream date**: the last commit touching the file, falling back to the repo's `pushed_at`. This is what "most recently updated" sorts by.
 
 **Formats** (`importers.ts`): CSV/TSV (delimiter sniffed, BOM stripped, quoted fields), Markdown tables (header-driven, alignment rows, `[title](url)` cells), Markdown bullet/numbered lists with links (headings become topics, trailing "Easy/Medium/Hard" or emoji set difficulty), JSON (array, wrapper object, or keyed sections), XLSX (all sheets, cell hyperlinks, `HYPERLINK()` formulas; with several tabs the tab name becomes a topic), plain text lists of URLs. Header synonyms are mapped (`Problem`, `Question`, `Leetcode Question Link`, `Freq`, `Acceptance Rate`, `ID`, ...). Unknown columns are preserved in `extra`. LeetCode URLs are normalised to `https://leetcode.com/problems/<slug>/` so the same problem always matches. Notes/solution/status columns from the source are kept as extras, never used as titles.
 
@@ -92,16 +116,21 @@ Entry points: `ImportPanel` (UI) -> `github.ts` (`parseGithubUrl`, `scanRepo`, `
 
 Writes are debounced (350 ms), only changed slices are written, and everything flushes when the tab is hidden. `loadState` migrates the old single-key `dsa-tracker-state-v1`. If storage is full the user gets a toast instead of a silent failure. All state changes go through `update()` in `App.tsx`, which keeps a ref in step with React state so background work always reads the latest.
 
-## Syncing localhost and GitHub Pages
+## Saving, backup and syncing (nothing to export by hand)
 
-`localhost` and `https://<user>.github.io` are different origins, so they have separate `localStorage`. Three mechanisms, all built on one format, the **sync bundle** (`sync.ts`):
+Three automatic layers, all built on the **sync bundle** (`sync.ts`):
 
-- **Bundle**: all non-default progress, list definitions, deletion markers, and the questions that no GitHub list will recreate. Lists imported from GitHub travel as references (repo + ref + path) and are re-downloaded on the other device; custom lists and file imports travel in full. This keeps the file small (a few KB to a few hundred KB).
-- **Merge rule**: per question, the edit with the newest `updatedAt` wins; lists union, with deletion markers honoured. Pushing unions with the remote copy first, so a device that has not downloaded a list yet never erases it.
-- **Private GitHub repo (chosen option)**: Settings -> "Sync between devices". The user supplies a private repo (`owner/name`), a fine-grained token with Contents read/write on that repo only, and a file path. The app pulls on load and when the tab regains focus, then pushes 4 s after edits, via the GitHub contents API (conflict-safe through the file `sha`, retried 3 times). Tradeoffs: no new account or service and history for free, but a token lives in each browser's `localStorage` (any script on that origin can read it, so only grant the minimum scope and use a dedicated repo), and sync is eventually consistent, not live. Use a **private** repo; the UI warns if it is public.
-- **Progress file**: Export progress / Import and merge. No token, fully manual, same merge rule.
-- **Full backup**: raw state JSON including list contents. Import accepts it too.
-- **Google Sheets** (older feature, `sheetsSync.ts`): write-only dump of tables for viewing in a spreadsheet. It does not read back, so it is not a sync path.
+1. **This browser** (always): `localStorage`, plus `navigator.storage.persist()` so the browser does not evict it.
+2. **Backup file** (`backup.ts`, Chromium browsers): Settings -> "Backup file on this computer" -> Choose file, once. The `FileSystemFileHandle` is stored in IndexedDB; the bundle is rewritten 1.5 s after edits settle (and when the tab is hidden), and merged back in on start-up. A browser restart may require a click to re-grant write access: the UI shows "Allow access". Put the file in OneDrive/Dropbox/iCloud and it also syncs between computers with no account or token. Firefox/Safari have no File System Access write support, so they rely on layer 3.
+3. **Private GitHub repo** (optional, for localhost <-> GitHub Pages): a private repo, a fine-grained token with Contents read/write on it, and a file path.
+
+`localhost` and `https://<user>.github.io` are different origins with separate `localStorage`, which is why layers 2 and 3 exist.
+
+- **Bundle**: all non-default progress, list definitions, deletion markers, and the questions that no GitHub list will recreate. GitHub-imported lists travel as references (repo + ref + path) and are re-downloaded on the other device; custom lists and file imports travel in full.
+- **Merge rule**: per question the newest `updatedAt` wins; lists union with deletion markers honoured. Pushing unions with the remote copy first.
+- **Request cost of GitHub sync**: the remote file's `sha`, ETag and last-known content are cached (memory + `localStorage`). After an edit with a known remote version the push is a single request with no read first (`intent: 'edit'`); if GitHub reports a conflict it falls back to read, merge, push (max 3 rounds). A load or focus check is a conditional read that answers 304 for free when nothing changed. Edits are batched: push 8 s after the last edit, never later than 60 s after the first unsynced one; focus checks are at least 2 minutes apart. Failures back off exponentially (30 s up to 10 min) and a rate limit pauses auto-sync until `x-ratelimit-reset`.
+- **Manual copies** (optional): progress file export/import (same merge) and a full backup with list contents. Google Sheets is a write-only dump.
+- The token lives under its own `localStorage` key and is never part of state, exports, bundles or the backup file.
 
 ## Deploying to GitHub Pages
 
@@ -113,11 +142,12 @@ Writes are debounced (350 ms), only changed slices are written, and everything f
 - Progress is global per question; never store progress on a list.
 - Every progress edit must set `updatedAt` (use `touchProgress`) or sync cannot order it.
 - Table rows are memoised; handlers passed to `ListSheet` must keep stable identities (see `handlers` in `App.tsx`).
-- Themes are CSS variables in `index.css`; new UI should use the tokens, not hard-coded colours.
+- Themes: every colour, radius, font, density and motion value is a CSS variable set per theme in `index.css`; `themes.css` holds each theme's structural differences. New UI uses the tokens and the shared classes (`.btn`, `.field`, `.chip`, `.panel`, `.bar`, `.select`), never hard-coded colours, and must look right in all four themes. Use `Select`, not `<select>`.
 
 ## Known limitations
 
-- Anonymous GitHub API limit (60/hour per IP) can block scanning many repos; a token in Settings raises it to 5,000/hour.
+- Anonymous GitHub API limit (60/hour per IP); scans, dates and sync are written to need very few requests (see above), and a token in Settings raises it to 5,000/hour.
+- The backup file needs a Chromium browser; write permission may need one click after a browser restart.
 - Private source repos are not supported for import (raw downloads are unauthenticated).
 - Sync is last-writer-wins per question; two devices editing the same question's notes at once keep only the newest.
 - `localStorage` is about 5 MB. Importing many large company lists (each Amazon "All" list is ~2,000 rows) can approach it; consider IndexedDB if that happens.

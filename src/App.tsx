@@ -1,70 +1,39 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
-import {
-  ArrowLeft,
-  BarChart3,
-  Building2,
-  CheckCircle2,
-  Cloud,
-  Download,
-  Home,
-  Palette,
-  Moon,
-  Plus,
-  RotateCcw,
-  Save,
-  Settings,
-  Sparkles,
-  Sun,
-  Terminal,
-  Upload,
-  X,
-  LayoutList,
-} from 'lucide-react'
+import { ArrowLeft, Building2, CheckCircle2, Home, Menu, Plus, Settings, Sparkles, X } from 'lucide-react'
 import './App.css'
-import './company.css'
+import './themes.css'
 import { ImportPanel } from './components/ImportPanel'
 import type { ImportedListPayload } from './components/ImportPanel'
 import { CompaniesView, CompanyView } from './components/CompanyViews'
+import { Dashboard } from './components/Dashboard'
+import type { RecentSolved } from './components/Dashboard'
 import { ListSheet } from './components/ListSheet'
 import type { SheetHandlers } from './components/ListSheet'
+import { SettingsView } from './components/SettingsView'
+import type { BackupControls } from './components/SettingsView'
+import {
+  backupPermission,
+  backupSupported,
+  chooseBackupFile,
+  forgetBackupHandle,
+  loadBackupHandle,
+  readBackupText,
+  requestPersistentStorage,
+  writeBackupText,
+} from './backup'
+import type { BackupHandle } from './backup'
 import { createInitialState, createProgress, platforms } from './data'
-import { fetchList, githubListId } from './github'
-import { describePath } from './github'
+import { fetchList, githubListId, describePath } from './github'
 import { slugify } from './importers'
-import { extractSpreadsheetId, syncTrackerToGoogleSheets } from './sheetsSync'
-import { createPersister, getGithubToken, loadState, resetState, setGithubToken } from './storage'
-import { bundleFromText, exportBundleText, mergeBundle, syncConfigured, syncWithGithub, checkRepoAccess } from './sync'
+import { syncTrackerToGoogleSheets } from './sheetsSync'
+import { createPersister, loadState, resetState, setGithubToken } from './storage'
+import { buildBundle, bundleFromText, clearSyncCache, exportBundleText, mergeBundle, syncConfigured, syncWithGithub, checkRepoAccess } from './sync'
 import { addQuestion, colorPool, importList, isSystemList, listCompletion, summarizeCompanies, touchProgress } from './tracker'
 import type { CompanySummary } from './tracker'
-import { formatDate, platformMeta } from './ui'
-import type {
-  Activity,
-  Confidence,
-  ImportedQuestion,
-  Platform,
-  Progress,
-  Question,
-  QuestionList,
-  ThemePreference,
-  TrackerState,
-} from './types'
+import type { Activity, Confidence, ImportedQuestion, Platform, Progress, QuestionList, TrackerState } from './types'
 
 type Toast = { title: string; message: string }
-type RecentSolved = { question: Question; progress: Progress }
-
-const themeOptions: {
-  id: ThemePreference
-  name: string
-  description: string
-  icon: typeof Sparkles
-}[] = [
-  { id: 'beige', name: 'Claude', description: 'Warm beige workspace', icon: Sparkles },
-  { id: 'black', name: 'Black', description: 'Deep dark focus mode', icon: Moon },
-  { id: 'hacker', name: 'Hacker', description: 'Terminal green glow', icon: Terminal },
-  { id: 'minimal', name: 'Minimal', description: 'Black and white clarity', icon: Palette },
-  { id: 'system', name: 'System', description: 'Follow OS preference', icon: Sun },
-]
 
 /** Identity snapshot of the data that sync cares about; comparing it is O(1) instead of stringifying state. */
 const syncData = (current: TrackerState) => [current.questions, current.lists, current.progress, current.deletedLists]
@@ -128,6 +97,9 @@ function App() {
   const [toast, setToast] = useState<Toast | null>(null)
   const [refreshingIds, setRefreshingIds] = useState<string[]>([])
   const [newListName, setNewListName] = useState('')
+  const [creatingList, setCreatingList] = useState(false)
+  const [navOpen, setNavOpen] = useState(false)
+  const [storagePersisted, setStoragePersisted] = useState<boolean | null>(null)
   const toastTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
   const persist = useRef(createPersister()).current
   const saveTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -137,6 +109,13 @@ function App() {
   const lastSyncAt = useRef(0)
   const lastSyncedData = useRef<unknown>(null)
   const lastSheetsData = useRef<unknown>(null)
+  const syncFailures = useRef(0)
+  const syncBlockedUntil = useRef(0)
+  const dirtySince = useRef(0)
+  const backupHandle = useRef<BackupHandle | null>(null)
+  const backupTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lastBackedData = useRef<unknown>(null)
+  const backupBusy = useRef(false)
 
   /**
    * All state changes go through here: the ref is updated synchronously so background work (sync,
@@ -176,14 +155,20 @@ function App() {
     }
   }, [flush])
 
+  // Themes are plain `data-theme` values; "system" picks Claude or Midnight and follows the OS.
   useEffect(() => {
     const root = document.documentElement
-    if (state.settings.theme === 'system') {
-      root.removeAttribute('data-theme')
-      return
+    const choice = state.settings.theme
+    const resolve = () => {
+      if (choice === 'system') return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'black' : 'beige'
+      return choice === 'light' ? 'beige' : choice === 'dark' ? 'black' : choice
     }
-    root.dataset.theme =
-      state.settings.theme === 'light' ? 'beige' : state.settings.theme === 'dark' ? 'black' : state.settings.theme
+    root.dataset.theme = resolve()
+    if (choice !== 'system') return
+    const query = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = () => (root.dataset.theme = resolve())
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
   }, [state.settings.theme])
 
   // ---- Derived data ---------------------------------------------------------------------------
@@ -369,6 +354,7 @@ function App() {
     }))
     navigate(`/list/${encodeURIComponent(id)}`)
     setNewListName('')
+    setCreatingList(false)
     notify('List created', `${name} is ready in the sidebar.`)
   }
 
@@ -596,6 +582,7 @@ function App() {
   const restoreDefaults = () => {
     if (!window.confirm('Reset everything on this device? Export a backup first if you want to keep your data.')) return
     resetState()
+    clearSyncCache()
     const next = createInitialState()
     update(() => next)
     navigate('/')
@@ -637,17 +624,31 @@ function App() {
     [update],
   )
 
+  /**
+   * One sync run. `intent: 'edit'` means "this device has new edits": it tries a direct push with the
+   * remote version it already knows, one request. `intent: 'pull'` is a conditional read. Auto runs back
+   * off after failures and stand down until the rate limit resets, so a bad token or a quota problem can
+   * never turn into a request loop.
+   */
   const runSync = useCallback(
-    async (mode: 'manual' | 'auto') => {
+    async (mode: 'manual' | 'auto', intent: 'edit' | 'pull' = 'pull') => {
       const settings = stateRef.current.settings.sync
       if (!syncConfigured(settings) || syncing.current) return
+      if (mode === 'auto' && Date.now() < syncBlockedUntil.current) {
+        if (syncTimeout.current) clearTimeout(syncTimeout.current)
+        syncTimeout.current = setTimeout(() => void runSync('auto', intent), syncBlockedUntil.current - Date.now() + 250)
+        return
+      }
       syncing.current = true
       lastSyncAt.current = Date.now()
       updateSyncSettings({ status: 'syncing', message: 'Syncing with GitHub...' })
       try {
-        const outcome = await syncWithGithub(settings, () => stateRef.current, (next) => update(() => next))
+        const outcome = await syncWithGithub(settings, () => stateRef.current, (next) => update(() => next), intent)
         if (outcome.restore.length) await restoreMissingLists(outcome.restore)
         lastSyncedData.current = syncData(stateRef.current)
+        dirtySince.current = 0
+        syncFailures.current = 0
+        syncBlockedUntil.current = 0
         updateSyncSettings({
           status: 'synced',
           lastSyncedAt: new Date().toISOString(),
@@ -656,6 +657,9 @@ function App() {
         if (mode === 'manual') notify('Synced with GitHub', outcome.pushed ? 'Your progress was saved to the repo.' : 'Everything is up to date.')
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Sync failed.'
+        syncFailures.current += 1
+        const retryAt = (error as { retryAt?: number }).retryAt
+        syncBlockedUntil.current = retryAt ?? Date.now() + Math.min(30_000 * 2 ** (syncFailures.current - 1), 600_000)
         updateSyncSettings({ status: 'error', message })
         if (mode === 'manual') notify('Sync failed', message)
       } finally {
@@ -667,6 +671,8 @@ function App() {
 
   const connectSync = async (repo: string, token: string) => {
     setGithubToken(token)
+    clearSyncCache()
+    syncBlockedUntil.current = 0
     updateSyncSettings({ repo: repo.trim(), status: 'idle', message: 'Checking access...' })
     try {
       const access = await checkRepoAccess({ ...stateRef.current.settings.sync, repo: repo.trim() })
@@ -681,31 +687,162 @@ function App() {
 
   const disconnectSync = () => {
     setGithubToken('')
+    clearSyncCache()
     updateSyncSettings({ repo: '', status: 'idle', lastSyncedAt: undefined, message: 'Disconnected. Local data was kept.' })
   }
 
-  // Pull on load and when the tab regains focus; push shortly after edits.
+  // Pull once on load. After that, edits are pushed in batches: 8 s after the last edit, and never later
+  // than a minute after the first unsynced one, so a burst of ticking is one request, not dozens.
   useEffect(() => {
     const settings = state.settings.sync
     if (!settings.auto || !syncConfigured(settings)) return
     if (lastSyncedData.current === null) {
       lastSyncedData.current = []
-      void runSync('auto')
+      void runSync('auto', 'pull')
       return
     }
     if (sameData(lastSyncedData.current, syncData(state))) return
+    if (!dirtySince.current) dirtySince.current = Date.now()
     if (syncTimeout.current) clearTimeout(syncTimeout.current)
-    syncTimeout.current = setTimeout(() => void runSync('auto'), 4000)
+    const wait = Math.max(0, Math.min(8000, dirtySince.current + 60_000 - Date.now()))
+    syncTimeout.current = setTimeout(() => void runSync('auto', 'edit'), wait)
   }, [runSync, state])
 
+  // Coming back to the tab or going online again checks for changes made elsewhere. The read is
+  // conditional, so when nothing changed GitHub answers 304 and it costs no API quota.
   useEffect(() => {
-    const onVisible = () => {
+    const check = () => {
       const settings = stateRef.current.settings.sync
-      if (document.visibilityState === 'visible' && settings.auto && Date.now() - lastSyncAt.current > 30_000) void runSync('auto')
+      if (document.visibilityState === 'visible' && settings.auto && Date.now() - lastSyncAt.current > 120_000) void runSync('auto', 'pull')
     }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => document.removeEventListener('visibilitychange', onVisible)
+    document.addEventListener('visibilitychange', check)
+    window.addEventListener('online', check)
+    return () => {
+      document.removeEventListener('visibilitychange', check)
+      window.removeEventListener('online', check)
+    }
   }, [runSync])
+
+  // ---- Automatic file backup (File System Access API) ------------------------------------------
+  const updateBackupSettings = useCallback(
+    (partial: Partial<TrackerState['settings']['backup']>) =>
+      update((current) => ({ ...current, settings: { ...current.settings, backup: { ...current.settings.backup, ...partial } } })),
+    [update],
+  )
+
+  /** Merges what the backup file holds (written by another browser or computer) into this device. */
+  const mergeFromBackup = useCallback(
+    async (handle: BackupHandle) => {
+      const text = await readBackupText(handle)
+      if (!text) return
+      const merged = mergeBundle(stateRef.current, bundleFromText(text))
+      update(() => merged.state)
+      if (merged.restore.length) await restoreMissingLists(merged.restore)
+    },
+    [restoreMissingLists, update],
+  )
+
+  const writeBackup = useCallback(async () => {
+    const handle = backupHandle.current
+    if (!handle || backupBusy.current) return
+    backupBusy.current = true
+    try {
+      if ((await backupPermission(handle, false)) !== 'granted') {
+        updateBackupSettings({ status: 'needs-permission', message: 'Click Allow access to keep saving to the file.' })
+        return
+      }
+      updateBackupSettings({ status: 'saving' })
+      const snapshot = syncData(stateRef.current)
+      await writeBackupText(handle, JSON.stringify(buildBundle(stateRef.current)))
+      lastBackedData.current = snapshot
+      updateBackupSettings({ status: 'saved', lastSavedAt: new Date().toISOString(), message: 'Saved automatically.' })
+    } catch (error) {
+      updateBackupSettings({ status: 'error', message: error instanceof Error ? error.message : 'Could not write the backup file.' })
+    } finally {
+      backupBusy.current = false
+    }
+  }, [updateBackupSettings])
+
+  const startBackupSession = useCallback(
+    async (handle: BackupHandle) => {
+      backupHandle.current = handle
+      try {
+        await mergeFromBackup(handle)
+      } catch {
+        // An unreadable or foreign file is replaced by the first save; progress is still in this browser.
+      }
+      await writeBackup()
+    },
+    [mergeFromBackup, writeBackup],
+  )
+
+  // On load, reopen the remembered file. If the browser wants a click first, say so instead of failing.
+  useEffect(() => {
+    void requestPersistentStorage().then(setStoragePersisted)
+    if (!stateRef.current.settings.backup.enabled) return
+    void (async () => {
+      const handle = await loadBackupHandle()
+      if (!handle) {
+        updateBackupSettings({ enabled: false, status: 'idle', message: 'The backup file is no longer available. Choose it again.' })
+        return
+      }
+      backupHandle.current = handle
+      if ((await backupPermission(handle, false)) === 'granted') await startBackupSession(handle)
+      else updateBackupSettings({ status: 'needs-permission', message: 'Click Allow access to keep saving to the file.' })
+    })()
+  }, [startBackupSession, updateBackupSettings])
+
+  // Write after edits settle (1.5 s), so ticking ten questions is one file write.
+  useEffect(() => {
+    if (!state.settings.backup.enabled || !backupHandle.current) return
+    if (sameData(lastBackedData.current, syncData(state))) return
+    if (backupTimeout.current) clearTimeout(backupTimeout.current)
+    backupTimeout.current = setTimeout(() => void writeBackup(), 1500)
+  }, [state, writeBackup])
+
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === 'hidden' && backupHandle.current && !sameData(lastBackedData.current, syncData(stateRef.current))) void writeBackup()
+    }
+    document.addEventListener('visibilitychange', onHide)
+    return () => document.removeEventListener('visibilitychange', onHide)
+  }, [writeBackup])
+
+  const backup = useMemo<BackupControls>(
+    () => ({
+      supported: backupSupported(),
+      storagePersisted,
+      choose: () => {
+        void (async () => {
+          try {
+            const handle = await chooseBackupFile()
+            updateBackupSettings({ enabled: true, fileName: handle.name, status: 'saving', message: 'Connecting...' })
+            await startBackupSession(handle)
+            notify('Auto-backup is on', `Changes are saved to ${handle.name} automatically.`)
+          } catch (error) {
+            // Closing the picker is not an error.
+            if (error instanceof DOMException && error.name === 'AbortError') return
+            updateBackupSettings({ status: 'error', message: error instanceof Error ? error.message : 'Could not use that file.' })
+          }
+        })()
+      },
+      reconnect: () => {
+        void (async () => {
+          const handle = backupHandle.current ?? (await loadBackupHandle())
+          if (!handle) return
+          if ((await backupPermission(handle, true)) === 'granted') await startBackupSession(handle)
+          else updateBackupSettings({ status: 'needs-permission', message: 'Permission was not granted.' })
+        })()
+      },
+      stop: () => {
+        backupHandle.current = null
+        void forgetBackupHandle()
+        updateBackupSettings({ enabled: false, fileName: undefined, status: 'idle', message: 'Stopped. The file was left as it is.' })
+      },
+      saveNow: () => void writeBackup(),
+    }),
+    [notify, startBackupSession, storagePersisted, updateBackupSettings, writeBackup],
+  )
 
   // ---- Google Sheets (write-only backup) ------------------------------------------------------
   const runSheetsSync = useCallback(
@@ -746,6 +883,10 @@ function App() {
   // ---- Render ---------------------------------------------------------------------------------
   const sidebarLists = lists.filter((list) => list.id !== 'dashboard' && !list.company)
   const topCompanies = companies.slice(0, 8)
+  const go = (to: string) => {
+    navigate(to)
+    setNavOpen(false)
+  }
 
   const listSheet = activeList ? (
     <ListSheet
@@ -764,17 +905,15 @@ function App() {
   ) : null
 
   const heading = (() => {
-    if (route.name === 'companies') return { eyebrow: 'Interview prep', title: 'Companies', text: 'Pick a company to see every list you have for it.' }
+    if (route.name === 'companies') return { title: 'Companies', text: 'Pick a company to see every list you have for it.' }
     if (route.name === 'company')
       return {
-        eyebrow: 'Company',
         title: currentCompany?.name ?? 'Company not found',
         text: currentCompany ? 'Open a list to track your progress on it.' : 'Import a list for this company from the Companies page.',
       }
-    if (route.name === 'list' && activeList)
-      return { eyebrow: activeList.company ? `${activeList.company} list` : 'Practice list', title: activeList.name, text: activeList.description }
-    if (route.name === 'list') return { eyebrow: 'Practice list', title: 'List not found', text: 'It may have been deleted on another device.' }
-    return { eyebrow: 'Unified tracker', title: 'Dashboard', text: 'A unified view across every imported and custom list.' }
+    if (route.name === 'list' && activeList) return { title: activeList.name, text: activeList.source ? '' : activeList.description }
+    if (route.name === 'list') return { title: 'List not found', text: 'It may have been deleted on another device.' }
+    return { title: 'Dashboard', text: 'Your progress across every list.' }
   })()
 
   const crumb =
@@ -786,101 +925,126 @@ function App() {
           ? { label: 'Dashboard', to: '/' }
           : null
 
+  // One quiet line that answers "is my work safe?" without opening Settings.
+  const saveState = (() => {
+    const { backup: file, sync } = state.settings
+    if (file.enabled && file.status === 'needs-permission') return { tone: 'warn', text: 'Backup file needs permission' }
+    if (file.enabled && file.status === 'error') return { tone: 'error', text: 'Backup file failed' }
+    if (sync.auto && syncConfigured(sync) && sync.status === 'error') return { tone: 'error', text: 'GitHub sync failed' }
+    if (sync.auto && syncConfigured(sync) && sync.status === 'syncing') return { tone: '', text: 'Syncing to GitHub' }
+    if (file.enabled && sync.auto && syncConfigured(sync)) return { tone: '', text: 'Saved here, to file and GitHub' }
+    if (file.enabled) return { tone: '', text: `Saved here and to ${file.fileName ?? 'file'}` }
+    if (sync.auto && syncConfigured(sync)) return { tone: '', text: 'Saved here and to GitHub' }
+    return { tone: '', text: 'Saved in this browser' }
+  })()
+
   return (
-    <div className={clsx('app-shell', state.settings.compactMode && 'compact')}>
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-mark">
-            <Sparkles size={20} />
-          </div>
-          <div>
-            <strong>DSA Tracker</strong>
-            <span>Synced practice lists</span>
-          </div>
+    <div className={clsx('app-shell', state.settings.compactMode && 'compact', navOpen && 'nav-open')}>
+      <div className="scrim" onClick={() => setNavOpen(false)} />
+      <aside className="sidebar" aria-label="Main navigation">
+        <div className="sidebar-brand">
+          <span className="brand-mark">
+            <Sparkles size={18} />
+          </span>
+          DSA Tracker
         </div>
 
-        <button className={clsx('nav-item', route.name === 'dashboard' && 'active')} type="button" onClick={() => navigate('/')}>
-          <Home size={18} />
-          <span>Dashboard</span>
-        </button>
-
-        <button className={clsx('nav-item', ['companies', 'company'].includes(route.name) && 'active')} type="button" onClick={() => navigate('/companies')}>
-          <Building2 size={18} />
-          <span>Companies</span>
-        </button>
+        <nav className="nav" aria-label="Primary">
+          <button className={clsx('nav-item', route.name === 'dashboard' && 'active')} type="button" onClick={() => go('/')} aria-current={route.name === 'dashboard' ? 'page' : undefined}>
+            <Home size={16} />
+            <span>Dashboard</span>
+          </button>
+          <button
+            className={clsx('nav-item', ['companies', 'company'].includes(route.name) && 'active')}
+            type="button"
+            onClick={() => go('/companies')}
+            aria-current={['companies', 'company'].includes(route.name) ? 'page' : undefined}
+          >
+            <Building2 size={16} />
+            <span>Companies</span>
+          </button>
+          <button className={clsx('nav-item', route.name === 'settings' && 'active')} type="button" onClick={() => go('/settings')} aria-current={route.name === 'settings' ? 'page' : undefined}>
+            <Settings size={16} />
+            <span>Settings</span>
+          </button>
+        </nav>
 
         {topCompanies.length > 0 && (
-          <div className="sidebar-section">
-            <div className="sidebar-label">Your companies</div>
-            <div className="list-nav">
-              {topCompanies.map((company) => (
-                <button
-                  className={clsx('list-link', currentCompany?.slug === company.slug && 'active')}
-                  type="button"
-                  key={company.slug}
-                  onClick={() => navigate(`/company/${company.slug}`)}
-                >
-                  <span className="list-dot" style={{ background: 'var(--accent)' }} />
-                  <span>
-                    <strong>{company.name}</strong>
-                    <small>
-                      {company.listIds.length} list{company.listIds.length === 1 ? '' : 's'} · {company.done}/{company.questionIds.length}
-                    </small>
-                  </span>
-                </button>
-              ))}
-            </div>
+          <div className="side-group">
+            <div className="side-heading">Your companies</div>
+            {topCompanies.map((company) => (
+              <button className={clsx('side-link', currentCompany?.slug === company.slug && 'active')} type="button" key={company.slug} onClick={() => go(`/company/${company.slug}`)}>
+                <span className="dot" />
+                <span className="side-link-text">
+                  <strong>{company.name}</strong>
+                  <small>
+                    {company.listIds.length} list{company.listIds.length === 1 ? '' : 's'} · {company.done}/{company.questionIds.length}
+                  </small>
+                </span>
+              </button>
+            ))}
           </div>
         )}
 
-        <div className="sidebar-section">
-          <div className="sidebar-label">Lists</div>
-          <div className="list-nav">
-            {sidebarLists.map((list) => {
-              const completion = listCompletion(list, state.progress)
-              return (
-                <button
-                  className={clsx('list-link', route.name === 'list' && route.id === list.id && 'active')}
-                  type="button"
-                  key={list.id}
-                  onClick={() => navigate(`/list/${encodeURIComponent(list.id)}`)}
-                >
-                  <span className="list-dot" style={{ background: list.color }} />
-                  <span>
-                    <strong>{list.name}</strong>
-                    <small>
-                      {completion.done}/{completion.total} done
-                    </small>
-                  </span>
-                  <em>{completion.percent}%</em>
-                </button>
-              )
-            })}
+        <div className="side-group">
+          <div className="side-heading">
+            Lists
+            <button type="button" className="icon-btn" aria-label={creatingList ? 'Cancel new list' : 'Create a list'} aria-expanded={creatingList} onClick={() => setCreatingList(!creatingList)}>
+              {creatingList ? <X size={15} /> : <Plus size={15} />}
+            </button>
+          </div>
+          {creatingList && (
+            <div className="new-list">
+              <input
+                className="field"
+                autoFocus
+                aria-label="New list name"
+                placeholder="List name"
+                value={newListName}
+                onChange={(event) => setNewListName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') addList()
+                  if (event.key === 'Escape') setCreatingList(false)
+                }}
+              />
+              <button type="button" className="btn btn-primary btn-sm" disabled={!newListName.trim()} onClick={addList}>
+                Add
+              </button>
+            </div>
+          )}
+          {sidebarLists.map((list) => {
+            const completion = listCompletion(list, state.progress)
+            return (
+              <button className={clsx('side-link', route.name === 'list' && route.id === list.id && 'active')} type="button" key={list.id} onClick={() => go(`/list/${encodeURIComponent(list.id)}`)}>
+                <span className="dot" style={{ background: list.color }} />
+                <span className="side-link-text">
+                  <strong>{list.name}</strong>
+                  <small>
+                    {completion.done}/{completion.total} done
+                  </small>
+                </span>
+                <span className="side-pct">{completion.percent}%</span>
+              </button>
+            )
+          })}
+          {sidebarLists.length === 0 && !creatingList && <p className="side-heading" style={{ fontWeight: 400 }}>No custom lists yet</p>}
+        </div>
+
+        <div className="sidebar-foot">
+          <div className={clsx('save-state', saveState.tone)} role="status">
+            <i />
+            {saveState.text}
           </div>
         </div>
-
-        <div className="quick-create">
-          <input
-            aria-label="New list name"
-            placeholder="Create a list"
-            value={newListName}
-            onChange={(event) => setNewListName(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') addList()
-            }}
-          />
-          <button type="button" aria-label="Add list" onClick={addList}>
-            <Plus size={18} />
-          </button>
-        </div>
-
-        <button className={clsx('nav-item', route.name === 'settings' && 'active')} type="button" onClick={() => navigate('/settings')}>
-          <Settings size={18} />
-          <span>Settings</span>
-        </button>
       </aside>
 
       <main className="workspace">
+        <div className="mobile-bar">
+          <button type="button" className="icon-btn" aria-label="Open navigation" onClick={() => setNavOpen(true)}>
+            <Menu size={18} />
+          </button>
+          DSA Tracker
+        </div>
         {route.name === 'settings' ? (
           <SettingsView
             state={state}
@@ -896,11 +1060,12 @@ function App() {
             connectSync={connectSync}
             disconnectSync={disconnectSync}
             syncNow={() => void runSync('manual')}
+            backup={backup}
             notify={notify}
           />
         ) : (
-          <>
-            <section className="topbar">
+          <div className="page">
+            <header className="page-head">
               <div>
                 {crumb && (
                   <button type="button" className="crumb" onClick={() => navigate(crumb.to)}>
@@ -908,27 +1073,32 @@ function App() {
                     {crumb.label}
                   </button>
                 )}
-                <p className="eyebrow">{heading.eyebrow}</p>
                 <h1>{heading.title}</h1>
-                <p>{heading.text}</p>
+                {heading.text && <p className="sub">{heading.text}</p>}
               </div>
-              <div className="top-actions">
-                <button className="icon-button" type="button" title="Export full backup" aria-label="Export full backup" onClick={exportData}>
-                  <Download size={18} />
-                </button>
-                <button className="icon-button" type="button" title="Settings" aria-label="Settings" onClick={() => navigate('/settings')}>
-                  <Settings size={18} />
-                </button>
-              </div>
-            </section>
+            </header>
 
             {route.name === 'dashboard' && (
               <>
                 {stats.total === 0 && <ImportPanel onImport={handleImport} />}
+                {backup.supported && !state.settings.backup.enabled && stats.done > 0 && (
+                  <div className="panel panel-pad toolbar" role="note">
+                    <span>
+                      <strong style={{ color: 'var(--heading)', fontWeight: 600 }}>Turn on automatic backup.</strong>{' '}
+                      <span className="muted">Pick a file once and every change is saved to it. No exporting needed.</span>
+                    </span>
+                    <button type="button" className="btn btn-primary" style={{ marginLeft: 'auto' }} onClick={backup.choose}>
+                      Choose file
+                    </button>
+                  </div>
+                )}
                 <Dashboard state={state} stats={stats} recent={recent} companies={companies} navigate={navigate} />
+                <div className="section-head" style={{ marginTop: 8 }}>
+                  <h2>All questions</h2>
+                </div>
+                {listSheet}
               </>
             )}
-            {route.name === 'dashboard' && listSheet}
 
             {route.name === 'companies' && <CompaniesView companies={companies} open={navigate} onImport={handleImport} />}
 
@@ -945,516 +1115,11 @@ function App() {
             )}
 
             {route.name === 'list' && listSheet}
-          </>
+          </div>
         )}
       </main>
       {toast && <ToastNotice toast={toast} />}
     </div>
-  )
-}
-
-function Dashboard({
-  state,
-  stats,
-  recent,
-  companies,
-  navigate,
-}: {
-  state: TrackerState
-  stats: { total: number; done: number; attempts: number; confident: number; redo: number }
-  recent: RecentSolved[]
-  companies: CompanySummary[]
-  navigate: (path: string) => void
-}) {
-  const cards = [
-    { label: 'Solved', value: `${stats.done}/${stats.total}`, icon: CheckCircle2 },
-    { label: 'Total solves', value: stats.attempts, icon: BarChart3 },
-    { label: 'High confidence', value: stats.confident, icon: Sparkles },
-    { label: 'To redo', value: stats.redo, icon: RotateCcw },
-    { label: 'Lists', value: Object.keys(state.lists).length - 2, icon: LayoutList },
-  ]
-  const remaining = Math.max(stats.total - stats.done, 0)
-  const difficultyCounts = Object.values(state.questions).reduce(
-    (counts, question) => ({
-      ...counts,
-      [question.difficulty]: counts[question.difficulty] + 1,
-    }),
-    { Easy: 0, Medium: 0, Hard: 0, Unknown: 0 } as Record<Question['difficulty'], number>,
-  )
-
-  return (
-    <section className="dashboard-grid">
-      <div className="metric-row">
-        {cards.map((card) => {
-          const Icon = card.icon
-          return (
-            <div className="metric-card" key={card.label}>
-              <Icon size={20} />
-              <span>{card.label}</span>
-              <strong>{card.value}</strong>
-            </div>
-          )
-        })}
-      </div>
-      <div className="chart-row">
-        <PiePanel
-          title="Completion"
-          center={`${stats.total ? Math.round((stats.done / stats.total) * 100) : 0}%`}
-          legend={[
-            { label: 'Done', value: stats.done, color: 'var(--success)' },
-            { label: 'Remaining', value: remaining, color: 'var(--neutral-chart)' },
-          ]}
-        />
-        <PiePanel
-          title="Difficulty mix"
-          center={`${stats.total}`}
-          legend={[
-            { label: 'Easy', value: difficultyCounts.Easy, color: 'var(--easy)' },
-            { label: 'Medium', value: difficultyCounts.Medium, color: 'var(--medium)' },
-            { label: 'Hard', value: difficultyCounts.Hard, color: 'var(--hard)' },
-            { label: 'Unknown', value: difficultyCounts.Unknown, color: 'var(--unknown)' },
-          ]}
-        />
-      </div>
-      {recent.length > 0 && (
-        <div className="recent-panel">
-          <div className="panel-heading">
-            <h2>Recently solved</h2>
-            <span>{recent.length} solves</span>
-          </div>
-          <div className="activity-list">
-            {recent.map((item) => (
-              <button
-                type="button"
-                className="activity-item"
-                key={`${item.question.id}-${item.progress.lastDoneAt}`}
-                onClick={() => navigate('/')}
-              >
-                <span>{item.question.title}</span>
-                <small>{formatDate(item.progress.lastDoneAt)}</small>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-      <div className="company-panel">
-        <div className="panel-heading">
-          <div>
-            <h2>Companies</h2>
-            <p>Open a company to see all of its lists and track progress on one.</p>
-          </div>
-          <button type="button" onClick={() => navigate('/companies')}>
-            All companies
-          </button>
-        </div>
-        <div className="company-preview">
-          {companies.slice(0, 6).map((company) => (
-            <button type="button" key={company.slug} onClick={() => navigate(`/company/${company.slug}`)}>
-              <strong>{company.name}</strong>
-              <span>
-                {company.listIds.length} lists · {company.done}/{company.questionIds.length}
-              </span>
-            </button>
-          ))}
-          {companies.length === 0 && <p className="empty-copy">Import a company-wise list from a GitHub link to get started.</p>}
-        </div>
-      </div>
-    </section>
-  )
-}
-
-function PiePanel({
-  title,
-  center,
-  legend,
-}: {
-  title: string
-  center: string
-  legend: { label: string; value: number; color: string }[]
-}) {
-  const total = legend.reduce((sum, item) => sum + item.value, 0)
-  let cursor = 0
-  const gradient =
-    total === 0
-      ? 'var(--track) 0 100%'
-      : legend
-          .map((item) => {
-            const start = cursor
-            const end = cursor + (item.value / total) * 100
-            cursor = end
-            return `${item.color} ${start}% ${end}%`
-          })
-          .join(', ')
-
-  return (
-    <div className="chart-panel">
-      <div className="panel-heading">
-        <h2>{title}</h2>
-        <span>{total} questions</span>
-      </div>
-      <div className="pie-layout">
-        <div className="pie-chart" style={{ background: `conic-gradient(${gradient})` }}>
-          <span>{center}</span>
-        </div>
-        <div className="pie-legend">
-          {legend.map((item) => (
-            <span key={item.label}>
-              <i style={{ background: item.color }} />
-              {item.label}
-              <strong>{item.value}</strong>
-            </span>
-          ))}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function SettingsView({
-  state,
-  updateSettings,
-  setPlatformEnabled,
-  exportData,
-  exportProgress,
-  importProgressFile,
-  restoreDefaults,
-  updateGoogleSheetsSettings,
-  runSheetsSync,
-  updateSyncSettings,
-  connectSync,
-  disconnectSync,
-  syncNow,
-  notify,
-}: {
-  state: TrackerState
-  updateSettings: (settings: Partial<TrackerState['settings']>) => void
-  setPlatformEnabled: (platform: Platform, enabled: boolean) => void
-  exportData: () => void
-  exportProgress: () => void
-  importProgressFile: (file: File) => Promise<void>
-  restoreDefaults: () => void
-  updateGoogleSheetsSettings: (settings: Partial<TrackerState['settings']['googleSheets']>) => void
-  runSheetsSync: () => void
-  updateSyncSettings: (settings: Partial<TrackerState['settings']['sync']>) => void
-  connectSync: (repo: string, token: string) => Promise<void>
-  disconnectSync: () => void
-  syncNow: () => void
-  notify: (title: string, message: string) => void
-}) {
-  const setTheme = (theme: ThemePreference) => updateSettings({ theme })
-  const googleSheets = state.settings.googleSheets
-  const sync = state.settings.sync
-  const [repoDraft, setRepoDraft] = useState(sync.repo)
-  const [tokenDraft, setTokenDraft] = useState(getGithubToken)
-  const progressInput = useRef<HTMLInputElement>(null)
-  const connected = syncConfigured(sync)
-
-  return (
-    <section className="settings-page">
-      <div className="topbar">
-        <div>
-          <p className="eyebrow">Preferences</p>
-          <h1>Settings</h1>
-          <p>These settings persist in this browser.</p>
-        </div>
-      </div>
-
-      <div className="settings-grid">
-        <div className="settings-panel wide">
-          <div className="settings-panel-title">
-            <div>
-              <h2>Theme studio</h2>
-              <p>Each theme changes colors, contrast, and typography.</p>
-            </div>
-          </div>
-          <div className="theme-grid">
-            {themeOptions.map((theme) => {
-              const Icon = theme.icon
-              const active =
-                state.settings.theme === theme.id ||
-                (theme.id === 'beige' && state.settings.theme === 'light') ||
-                (theme.id === 'black' && state.settings.theme === 'dark')
-              return (
-                <button
-                  type="button"
-                  className={clsx('theme-card', `theme-card-${theme.id}`, active && 'active')}
-                  key={theme.id}
-                  onClick={() => setTheme(theme.id)}
-                >
-                  <Icon size={18} />
-                  <strong>{theme.name}</strong>
-                  <span>{theme.description}</span>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
-        <div className="settings-panel">
-          <h2>Question table</h2>
-          <label className="toggle-row">
-            <input
-              type="checkbox"
-              checked={state.settings.showSolvedInLists}
-              onChange={(event) => updateSettings({ showSolvedInLists: event.target.checked })}
-            />
-            <span>Show solved questions in lists</span>
-          </label>
-          <label className="toggle-row">
-            <input
-              type="checkbox"
-              checked={state.settings.compactMode}
-              onChange={(event) => updateSettings({ compactMode: event.target.checked })}
-            />
-            <span>Compact table density</span>
-          </label>
-          <label className="toggle-row">
-            <input
-              type="checkbox"
-              checked={state.settings.showDifficulty}
-              onChange={(event) => updateSettings({ showDifficulty: event.target.checked })}
-            />
-            <span>Show difficulty column</span>
-          </label>
-          <label className="toggle-row">
-            <input
-              type="checkbox"
-              checked={state.settings.showTopics}
-              onChange={(event) => updateSettings({ showTopics: event.target.checked })}
-            />
-            <span>Show topic names</span>
-          </label>
-          <label className="toggle-row">
-            <input
-              type="checkbox"
-              checked={state.settings.showFrequency}
-              onChange={(event) => updateSettings({ showFrequency: event.target.checked })}
-            />
-            <span>Show frequency column (company lists)</span>
-          </label>
-          <label className="toggle-row">
-            <input
-              type="checkbox"
-              checked={state.settings.showNotes}
-              onChange={(event) => updateSettings({ showNotes: event.target.checked })}
-            />
-            <span>Show notes column</span>
-          </label>
-        </div>
-
-        <div className="settings-panel">
-          <h2>Platform tracking</h2>
-          <div className="platform-settings compact-platforms">
-            {platforms.map((platform) => (
-              <label key={platform}>
-                <input
-                  type="checkbox"
-                  checked={state.settings.enabledPlatforms[platform]}
-                  onChange={(event) => setPlatformEnabled(platform, event.target.checked)}
-                />
-                <img
-                  src={`https://www.google.com/s2/favicons?domain=${platformMeta[platform].domain}&sz=32`}
-                  alt=""
-                  width="16"
-                  height="16"
-                />
-                <span>{platform}</span>
-              </label>
-            ))}
-          </div>
-        </div>
-
-        <div className="settings-panel wide">
-          <div className="settings-panel-title">
-            <div>
-              <h2>Sync between devices (GitHub)</h2>
-              <p>
-                Your progress is saved as one JSON file in a <strong>private</strong> GitHub repo you own, so localhost and your
-                GitHub Pages site stay in step. The token is stored only in this browser.
-              </p>
-            </div>
-            {connected && (
-              <button type="button" className="save-settings" onClick={syncNow}>
-                <Cloud size={17} />
-                Sync now
-              </button>
-            )}
-          </div>
-          <div className="sheets-sync-grid">
-            <label>
-              Private repo (owner/name)
-              <input value={repoDraft} placeholder="rohang1411/dsa-tracker-data" onChange={(event) => setRepoDraft(event.target.value)} />
-            </label>
-            <label>
-              Fine-grained token (Contents: read and write on that repo)
-              <input type="password" value={tokenDraft} placeholder="github_pat_..." autoComplete="off" onChange={(event) => setTokenDraft(event.target.value)} />
-            </label>
-            <label>
-              File path
-              <input value={sync.path} onChange={(event) => updateSyncSettings({ path: event.target.value })} />
-            </label>
-            <label>
-              Branch (blank = default)
-              <input value={sync.branch} onChange={(event) => updateSyncSettings({ branch: event.target.value })} />
-            </label>
-          </div>
-          <div className="settings-actions">
-            <button type="button" disabled={!repoDraft.trim() || !tokenDraft.trim()} onClick={() => void connectSync(repoDraft, tokenDraft)}>
-              <Save size={17} />
-              {connected ? 'Update and sync' : 'Connect and sync'}
-            </button>
-            {connected && (
-              <button type="button" className="danger-button" onClick={disconnectSync}>
-                <X size={17} />
-                Disconnect
-              </button>
-            )}
-            <label className="toggle-row inline-toggle">
-              <input type="checkbox" checked={sync.auto} onChange={(event) => updateSyncSettings({ auto: event.target.checked })} />
-              <span>Sync automatically</span>
-            </label>
-          </div>
-          <div className={clsx('sync-status', `sync-status-${sync.status}`)}>
-            <strong>{sync.status}</strong>
-            <span>
-              {sync.message}
-              {sync.lastSyncedAt ? ` Last synced ${formatDate(sync.lastSyncedAt)}.` : ''}
-            </span>
-          </div>
-          <p className="settings-copy">
-            Merge rule: for each question the most recent edit wins, so you can use both sites. Imported GitHub lists are synced as
-            links and re-downloaded on the other device; custom lists are synced in full.
-          </p>
-        </div>
-
-        <div className="settings-panel wide">
-          <div className="settings-panel-title">
-            <div>
-              <h2>Progress file (no account needed)</h2>
-              <p>Move progress by hand: export on one device, import on the other. Importing merges; it never overwrites newer edits.</p>
-            </div>
-            <div className="settings-actions">
-              <button type="button" onClick={exportProgress}>
-                <Download size={17} />
-                Export progress
-              </button>
-              <button type="button" onClick={() => progressInput.current?.click()}>
-                <Upload size={17} />
-                Import and merge
-              </button>
-              <input
-                ref={progressInput}
-                type="file"
-                accept=".json,application/json"
-                hidden
-                onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  event.target.value = ''
-                  if (file) void importProgressFile(file).catch(() => notify('Import failed', 'Could not read that file.'))
-                }}
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="settings-panel wide">
-          <div className="settings-panel-title">
-            <div>
-              <h2>Google Sheets database</h2>
-              <p>Paste one spreadsheet link. The app writes normalized tracker tables into that file.</p>
-            </div>
-            <button type="button" className="save-settings" onClick={runSheetsSync}>
-              <Save size={17} />
-              Connect / sync
-            </button>
-          </div>
-          <div className="sheets-sync-grid">
-            <label>
-              Spreadsheet link
-              <input
-                value={googleSheets.spreadsheetUrl}
-                placeholder="https://docs.google.com/spreadsheets/d/..."
-                onChange={(event) => {
-                  const spreadsheetUrl = event.target.value
-                  updateGoogleSheetsSettings({
-                    spreadsheetUrl,
-                    spreadsheetId: extractSpreadsheetId(spreadsheetUrl),
-                    status: spreadsheetUrl ? 'ready' : 'idle',
-                    message: spreadsheetUrl
-                      ? 'Ready to connect with Google and sync.'
-                      : 'Paste a Google Sheets link and connect with Google to enable sync.',
-                  })
-                }}
-              />
-            </label>
-            <label className="toggle-row">
-              <input
-                type="checkbox"
-                checked={googleSheets.enabled}
-                onChange={(event) =>
-                  updateGoogleSheetsSettings({
-                    enabled: event.target.checked,
-                    status: event.target.checked ? 'ready' : 'idle',
-                    message: event.target.checked
-                      ? 'Auto-sync is enabled. Changes will sync after authorization.'
-                      : 'Auto-sync is paused.',
-                  })
-                }
-              />
-              <span>Auto-sync changes to this spreadsheet</span>
-            </label>
-          </div>
-          <div className={clsx('sync-status', `sync-status-${googleSheets.status}`)}>
-            <strong>{googleSheets.status.replace('-', ' ')}</strong>
-            <span>
-              {googleSheets.message}
-              {googleSheets.lastSyncedAt ? ` Last synced ${formatDate(googleSheets.lastSyncedAt)}.` : ''}
-            </span>
-          </div>
-          {!import.meta.env.VITE_GOOGLE_CLIENT_ID && (
-            <p className="settings-copy">
-              Add <code>VITE_GOOGLE_CLIENT_ID</code> to <code>.env.local</code> to enable Google OAuth writes.
-              A spreadsheet editor link alone cannot authorize API updates.
-            </p>
-          )}
-        </div>
-
-        <div className="settings-panel wide">
-          <div className="settings-panel-title">
-            <div>
-              <h2>Data and cache</h2>
-              <p>Tracker data, notes, and preferences are saved in this browser automatically. A full backup includes imported list contents.</p>
-            </div>
-            <div className="settings-actions">
-              <button type="button" onClick={exportData}>
-                <Download size={17} />
-                Full backup
-              </button>
-              <button type="button" className="danger-button" onClick={restoreDefaults}>
-                <RotateCcw size={17} />
-                Reset
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div className="settings-panel wide compact-help">
-          <h2>Import format hints</h2>
-          <div className="hint-grid">
-            <span>title / problem / question</span>
-            <span>difficulty / level</span>
-            <span>frequency, acceptance</span>
-            <span>topics / tags / company</span>
-            <span>link / url, hyperlinked titles</span>
-            <span>any other column is kept</span>
-          </div>
-          <button type="button" className="close-chip">
-            <X size={15} />
-            CSV, TSV, Markdown tables or bullets, JSON, XLSX
-          </button>
-        </div>
-      </div>
-    </section>
   )
 }
 

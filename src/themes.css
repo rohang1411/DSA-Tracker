@@ -1,0 +1,622 @@
+/*
+ * Theme behaviour. Tokens (index.css) change colour, radius, type and density; the rules below change
+ * the shape of elements and how they respond: what a selected item looks like, how buttons answer a
+ * press, what a progress bar is made of. Each block is the complete delta for its theme.
+ */
+
+/* ---- Claude: soft, rounded, gentle lift -------------------------------------------------- */
+
+[data-theme='beige'] .btn-primary {
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset, var(--shadow-sm);
+}
+
+[data-theme='beige'] .company-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(31, 30, 28, 0.07);
+}
+
+[data-theme='beige'] .nav-item.active,
+[data-theme='beige'] .side-link.active {
+  background: var(--hover-strong);
+}
+
+[data-theme='beige'] .question-table,
+[data-theme='beige'] .panel {
+  box-shadow: var(--shadow-sm);
+}
+
+[data-theme='beige'] .select-menu {
+  transform-origin: top left;
+}
+
+/* ---- Midnight: compact, crisp, glowing focus ---------------------------------------------- */
+
+[data-theme='black'] .sidebar {
+  padding-inline: 10px;
+}
+
+[data-theme='black'] .nav-item,
+[data-theme='black'] .side-link {
+  min-height: 30px;
+  font-size: 13px;
+}
+
+[data-theme='black'] .page {
+  gap: 20px;
+  padding-top: 28px;
+}
+
+[data-theme='black'] .btn,
+[data-theme='black'] .select,
+[data-theme='black'] .field {
+  font-size: 13px;
+}
+
+[data-theme='black'] .btn-primary {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent), 0 4px 18px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+[data-theme='black'] .field:focus,
+[data-theme='black'] .search input:focus,
+[data-theme='black'] textarea:focus {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent), 0 0 18px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+[data-theme='black'] .bar {
+  height: 3px;
+}
+
+[data-theme='black'] .bar > span {
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+
+[data-theme='black'] .done-toggle {
+  border-radius: var(--r-md);
+}
+
+[data-theme='black'] .question-row:hover {
+  background: var(--hover);
+}
+
+[data-theme='black'] .table-header {
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-size: 11px;
+}
+
+[data-theme='black'] .select-menu {
+  animation-name: pop-scale;
+  transform-origin: top center;
+}
+
+@keyframes pop-scale {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+[data-theme='black'] .company-card:hover {
+  border-color: var(--accent);
+}
+
+/* ---- Terminal: monospace, bracketed controls, blocky bars, blinking caret ----------------- */
+
+[data-theme='hacker'] body,
+[data-theme='hacker'] {
+  letter-spacing: 0;
+}
+
+[data-theme='hacker'] * {
+  caret-shape: block;
+  scrollbar-color: var(--border-strong) var(--bg);
+}
+
+[data-theme='hacker'] .page-head h1 {
+  text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+[data-theme='hacker'] .page-head h1::before {
+  content: '> ';
+  color: var(--accent);
+}
+
+[data-theme='hacker'] .page-head h1::after {
+  content: '_';
+  color: var(--accent);
+  animation: caret 1.1s steps(1) infinite;
+}
+
+@keyframes caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+[data-theme='hacker'] .section-head h2::before,
+[data-theme='hacker'] .set-section > h2::before {
+  content: '# ';
+  color: var(--accent);
+}
+
+[data-theme='hacker'] .sidebar-brand {
+  text-transform: lowercase;
+}
+
+[data-theme='hacker'] .sidebar-brand::after {
+  content: '_';
+  color: var(--accent);
+  animation: caret 1.1s steps(1) infinite;
+}
+
+[data-theme='hacker'] .nav-item svg {
+  display: none;
+}
+
+[data-theme='hacker'] .nav-item::before {
+  content: '$';
+  color: var(--text-2);
+}
+
+[data-theme='hacker'] .nav-item.active::before,
+[data-theme='hacker'] .side-link.active::before {
+  content: '>';
+  color: var(--accent);
+}
+
+[data-theme='hacker'] .nav-item.active,
+[data-theme='hacker'] .side-link.active {
+  background: transparent;
+  color: var(--accent);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+[data-theme='hacker'] .side-link .dot {
+  display: none;
+}
+
+[data-theme='hacker'] .side-link::before {
+  content: '-';
+  color: var(--text-2);
+}
+
+[data-theme='hacker'] .btn,
+[data-theme='hacker'] .select {
+  border-color: var(--border-strong);
+  background: transparent;
+  color: var(--accent);
+  text-transform: lowercase;
+}
+
+[data-theme='hacker'] .btn:not(.btn-quiet):not(.btn-danger):not(.btn-sm)::before {
+  content: '[';
+  margin-right: -4px;
+}
+
+[data-theme='hacker'] .btn:not(.btn-quiet):not(.btn-danger):not(.btn-sm)::after {
+  content: ']';
+  margin-left: -4px;
+}
+
+[data-theme='hacker'] .btn:hover:not(:disabled),
+[data-theme='hacker'] .select:hover:not(:disabled),
+[data-theme='hacker'] .btn-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+[data-theme='hacker'] .btn-primary:hover:not(:disabled) {
+  background: transparent;
+  color: var(--accent);
+}
+
+[data-theme='hacker'] .btn-quiet,
+[data-theme='hacker'] .btn-danger {
+  border-color: transparent;
+}
+
+[data-theme='hacker'] .btn-quiet:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+[data-theme='hacker'] .btn-danger {
+  color: var(--danger);
+}
+
+[data-theme='hacker'] .btn-danger:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--accent-ink);
+}
+
+[data-theme='hacker'] .select-chevron {
+  display: none;
+}
+
+[data-theme='hacker'] .select-value::after {
+  content: '▾';
+  margin-left: 6px;
+  color: var(--text-2);
+}
+
+[data-theme='hacker'] .select-menu {
+  animation: none;
+  background: #000;
+}
+
+[data-theme='hacker'] .select-option.is-active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+[data-theme='hacker'] .select-option.is-active small,
+[data-theme='hacker'] .select-option.is-active .select-check {
+  color: var(--accent-ink);
+}
+
+[data-theme='hacker'] .select-option.is-selected .select-option-label::before {
+  content: '* ';
+}
+
+[data-theme='hacker'] .field,
+[data-theme='hacker'] .search input,
+[data-theme='hacker'] .notes-input,
+[data-theme='hacker'] textarea {
+  background: #000;
+  border-color: var(--border);
+}
+
+[data-theme='hacker'] .field:focus,
+[data-theme='hacker'] .search input:focus,
+[data-theme='hacker'] textarea:focus,
+[data-theme='hacker'] .notes-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+[data-theme='hacker'] .bar,
+[data-theme='hacker'] .stack-bar {
+  height: 10px;
+  border-radius: 0;
+  background: repeating-linear-gradient(90deg, var(--track) 0 6px, transparent 6px 8px);
+}
+
+[data-theme='hacker'] .bar > span {
+  background: repeating-linear-gradient(90deg, var(--accent) 0 6px, transparent 6px 8px);
+  transition: none;
+}
+
+[data-theme='hacker'] .done-toggle {
+  border-radius: 0;
+  color: transparent;
+}
+
+[data-theme='hacker'] .done-toggle.checked {
+  background: transparent;
+  color: var(--accent);
+}
+
+[data-theme='hacker'] .done-toggle.checked svg {
+  stroke-width: 3.2;
+}
+
+[data-theme='hacker'] .question-row:hover {
+  background: var(--hover);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+[data-theme='hacker'] .question-row.selected {
+  background: var(--hover-strong);
+}
+
+[data-theme='hacker'] .table-header {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+  border-bottom: var(--bw) solid var(--border-strong);
+}
+
+[data-theme='hacker'] .chip {
+  border: var(--bw) solid var(--border);
+  background: transparent;
+}
+
+[data-theme='hacker'] .chip::before {
+  content: '#';
+  color: var(--text-2);
+}
+
+[data-theme='hacker'] .difficulty::before {
+  border-radius: 0;
+}
+
+[data-theme='hacker'] .switch::after {
+  border-radius: 0;
+}
+
+[data-theme='hacker'] .check:checked::after {
+  display: none;
+}
+
+[data-theme='hacker'] .check:checked {
+  background: transparent;
+}
+
+[data-theme='hacker'] .check:checked::before {
+  content: 'x';
+  color: var(--accent);
+  font-weight: 700;
+  line-height: 1;
+}
+
+[data-theme='hacker'] .toast svg {
+  display: none;
+}
+
+[data-theme='hacker'] .toast strong::before {
+  content: '[ok] ';
+  color: var(--accent);
+}
+
+[data-theme='hacker'] .stat strong,
+[data-theme='hacker'] .big-number strong {
+  text-shadow: 0 0 12px color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+[data-theme='hacker'] .company-card:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+/* ---- Minimal: ink on paper, rules instead of boxes, underlined fields --------------------- */
+
+[data-theme='minimal'] .sidebar {
+  background: var(--bg);
+  border-right-color: var(--border-strong);
+}
+
+[data-theme='minimal'] .sidebar-brand {
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+  font-size: 13px;
+}
+
+[data-theme='minimal'] .brand-mark {
+  color: var(--heading);
+}
+
+[data-theme='minimal'] .nav-item.active,
+[data-theme='minimal'] .side-link.active {
+  background: transparent;
+  font-weight: 650;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
+}
+
+[data-theme='minimal'] .nav-item:hover,
+[data-theme='minimal'] .side-link:hover {
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 6px;
+}
+
+[data-theme='minimal'] .side-link .dot {
+  border-radius: 0;
+  width: 6px;
+  height: 6px;
+  background: var(--heading) !important;
+}
+
+[data-theme='minimal'] .page-head {
+  align-items: flex-end;
+  padding-bottom: 20px;
+  border-bottom: 2px solid var(--heading);
+}
+
+[data-theme='minimal'] .panel,
+[data-theme='minimal'] .stats,
+[data-theme='minimal'] .question-table,
+[data-theme='minimal'] .company-card,
+[data-theme='minimal'] .scan-list {
+  border-color: transparent;
+  border-top: var(--bw) solid var(--heading);
+  border-radius: 0;
+  background: transparent;
+}
+
+[data-theme='minimal'] .company-card {
+  border-top-width: 1px;
+  padding-inline: 0;
+}
+
+[data-theme='minimal'] .company-card:hover {
+  border-top-width: 3px;
+  padding-top: 16px;
+}
+
+[data-theme='minimal'] .stats {
+  border-top-width: 2px;
+}
+
+[data-theme='minimal'] .stat strong {
+  font-weight: 650;
+}
+
+[data-theme='minimal'] .btn {
+  border-color: var(--heading);
+  background: transparent;
+  color: var(--heading);
+}
+
+[data-theme='minimal'] .btn:hover:not(:disabled) {
+  background: var(--heading);
+  color: var(--bg);
+}
+
+[data-theme='minimal'] .btn-primary {
+  background: var(--heading);
+  color: var(--bg);
+}
+
+[data-theme='minimal'] .btn-primary:hover:not(:disabled) {
+  background: transparent;
+  color: var(--heading);
+  border-color: var(--heading);
+}
+
+[data-theme='minimal'] .btn-quiet,
+[data-theme='minimal'] .btn-danger {
+  border-color: transparent;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+[data-theme='minimal'] .btn-quiet:hover:not(:disabled),
+[data-theme='minimal'] .btn-danger:hover:not(:disabled) {
+  background: transparent;
+  color: var(--heading);
+}
+
+[data-theme='minimal'] .field,
+[data-theme='minimal'] .search input,
+[data-theme='minimal'] .select,
+[data-theme='minimal'] textarea {
+  padding-inline: 2px;
+  border-width: 0 0 1px;
+  border-color: var(--heading);
+  background: transparent;
+}
+
+[data-theme='minimal'] .search input {
+  padding-left: 28px;
+}
+
+[data-theme='minimal'] .search svg {
+  left: 2px;
+}
+
+[data-theme='minimal'] .field:focus,
+[data-theme='minimal'] .search input:focus,
+[data-theme='minimal'] textarea:focus {
+  box-shadow: none;
+  border-bottom-width: 2px;
+}
+
+[data-theme='minimal'] .select:hover:not(:disabled) {
+  background: transparent;
+  border-bottom-width: 2px;
+}
+
+[data-theme='minimal'] .select-menu {
+  animation: none;
+  background: var(--bg);
+}
+
+[data-theme='minimal'] .select-option.is-active {
+  background: var(--heading);
+  color: var(--bg);
+}
+
+[data-theme='minimal'] .select-option.is-active small,
+[data-theme='minimal'] .select-option.is-active .select-check {
+  color: var(--bg);
+}
+
+[data-theme='minimal'] .bar,
+[data-theme='minimal'] .stack-bar {
+  height: 2px;
+  border-radius: 0;
+}
+
+[data-theme='minimal'] .bar > span {
+  height: 2px;
+  transition: none;
+}
+
+[data-theme='minimal'] .table-header {
+  min-height: 36px;
+  border-bottom: 1px solid var(--heading);
+  background: transparent;
+  color: var(--heading);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 11px;
+}
+
+[data-theme='minimal'] .table-row {
+  padding-inline: 0;
+}
+
+[data-theme='minimal'] .question-row:hover {
+  background: var(--surface-2);
+}
+
+[data-theme='minimal'] .question-row.selected {
+  background: var(--accent-soft);
+}
+
+[data-theme='minimal'] .done-toggle {
+  border-radius: 0;
+  border-color: var(--heading);
+}
+
+[data-theme='minimal'] .done-toggle.checked {
+  background: var(--heading);
+  color: var(--bg);
+}
+
+[data-theme='minimal'] .chip {
+  border-radius: 0;
+  background: transparent;
+  border: var(--bw) solid var(--border);
+}
+
+[data-theme='minimal'] .switch {
+  border-radius: 0;
+  background: var(--border);
+}
+
+[data-theme='minimal'] .switch[aria-checked='true'] {
+  background: var(--heading);
+}
+
+[data-theme='minimal'] .switch::after {
+  border-radius: 0;
+}
+
+[data-theme='minimal'] .set-row,
+[data-theme='minimal'] .list-row,
+[data-theme='minimal'] .set-form,
+[data-theme='minimal'] .platform-grid {
+  border-top-color: var(--border);
+}
+
+[data-theme='minimal'] .set-section > h2 {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--heading);
+}
+
+[data-theme='minimal'] .toast,
+[data-theme='minimal'] .question-details {
+  border: 1px solid var(--heading);
+}
+
+[data-theme='minimal'] .toast svg {
+  color: var(--heading);
+}
+
+[data-theme='minimal'] .theme-card.active {
+  border-color: var(--heading);
+  box-shadow: 0 0 0 1px var(--heading);
+}
+
+[data-theme='minimal'] .question-row .select {
+  border-color: transparent;
+}
+
+[data-theme='minimal'] .question-row:hover .select,
+[data-theme='minimal'] .question-row .select.is-open {
+  border-color: var(--heading);
+}

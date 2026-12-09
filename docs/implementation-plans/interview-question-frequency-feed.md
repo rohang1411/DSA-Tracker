@@ -289,6 +289,15 @@ type FeedQuestion = {
 }
 ```
 
+**Contract with the follow-ups UI (agreed with the UI thread, 2026-12-09).** The UI reads `FeedQuestion` directly, so these are guarantees, not hints:
+
+- `appId` equals the LeetCode slug (the app's `canonicalQuestionId`) for every LeetCode question; `x-<hash>` otherwise. Never anything else.
+- Every `variations[].reports[]` entry carries `company` and `round` whenever they are known; they are omitted only when the post does not say. Unknown values are left out, never guessed.
+- `deltaText` is at most about 120 characters (truncated at a word boundary, full diff kept in the data repo).
+- `variations[].id` is stable across reruns: derived from the hash of the normalised statement plus its base question's id, so a rerun with unchanged inputs yields byte-identical ids. A merge or split records the old id in `redirects.json`.
+- A question with no variations simply has an empty `variations` array; the UI renders nothing for it, so the pipeline never emits placeholder content.
+- Optional `shards/index-<hash>.json`: a tiny map `appId -> { variations: n, reports: n, hot }` (a few tens of KB) so row badges load without the large shards. Listed in `manifest.json` like any shard; the pipeline builds it in the same run.
+
 Frequencies are never stored as mutable counters. Every run recomputes counts from `reports` + `assignments`, so a rerun, a replay or a deleted report cannot double count (software-engineer review item).
 
 ---

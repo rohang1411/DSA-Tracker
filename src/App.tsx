@@ -28,7 +28,7 @@ import { fetchList, githubListId, describePath } from './github'
 import { slugify } from './importers'
 import { syncTrackerToGoogleSheets } from './sheetsSync'
 import { createPersister, loadState, resetState, setGithubToken } from './storage'
-import { buildBundle, bundleFromText, clearSyncCache, exportBundleText, mergeBundle, syncConfigured, syncWithGithub, checkRepoAccess } from './sync'
+import { buildBundle, bundleFromText, clearSyncCache, exportBundleText, mergeBundle, repoSlug, syncConfigured, syncWithGithub, checkRepoAccess } from './sync'
 import { addQuestion, colorPool, importList, isSystemList, listCompletion, summarizeCompanies, touchProgress } from './tracker'
 import type { CompanySummary } from './tracker'
 import type { Activity, Confidence, ImportedQuestion, Platform, Progress, QuestionList, TrackerState } from './types'
@@ -671,11 +671,12 @@ function App() {
 
   const connectSync = async (repo: string, token: string) => {
     setGithubToken(token)
+    const slug = repoSlug(repo)
     clearSyncCache()
     syncBlockedUntil.current = 0
-    updateSyncSettings({ repo: repo.trim(), status: 'idle', message: 'Checking access...' })
+    updateSyncSettings({ repo: slug, status: 'idle', message: 'Checking access...' })
     try {
-      const access = await checkRepoAccess({ ...stateRef.current.settings.sync, repo: repo.trim() })
+      const access = await checkRepoAccess({ ...stateRef.current.settings.sync, repo: slug })
       updateSyncSettings({
         message: access.private ? 'Connected to a private repo.' : 'Connected, but this repo is PUBLIC: anyone can read your notes. Use a private repo.',
       })

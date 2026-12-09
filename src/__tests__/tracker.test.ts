@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createInitialState } from '../data'
 import { describePath, parseGithubUrl } from '../github'
 import { parseListText } from '../importers'
-import { buildBundle, bundleFromText, exportBundleText, mergeBundle } from '../sync'
+import { buildBundle, bundleFromText, exportBundleText, mergeBundle, repoSlug } from '../sync'
 import { importList, summarizeCompanies } from '../tracker'
 
 const csv = (rows: string[]) => `Difficulty,Title,Frequency,Link\n${rows.join('\n')}\n`
@@ -133,5 +133,13 @@ describe('addQuestion', () => {
     const pooled = addQuestion(first.state, { title: 'Brand New Problem', links: {} }, 'dashboard')
     expect(pooled.state.questions['brand-new-problem']).toBeDefined()
     expect(pooled.state.progress['brand-new-problem']).toBeDefined()
+  })
+})
+
+describe('repoSlug', () => {
+  it('accepts owner/name or a pasted GitHub URL', () => {
+    expect(repoSlug('rohang1411/dsa-tracker-data')).toBe('rohang1411/dsa-tracker-data')
+    expect(repoSlug(' https://github.com/rohang1411/dsa-tracker-data ')).toBe('rohang1411/dsa-tracker-data')
+    expect(repoSlug('https://github.com/rohang1411/dsa-tracker-data.git')).toBe('rohang1411/dsa-tracker-data')
   })
 })

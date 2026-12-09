@@ -1,0 +1,394 @@
+/*
+ * Motion. Everything that moves is driven by the tokens in index.css, so every theme keeps its own
+ * personality: Claude and Claude Dark glide (long ease-out, gentle stagger, a lift on hover), Midnight is
+ * quick and tight, Terminal and Minimal do not move (their duration, stagger and rise tokens are 0).
+ *
+ * Rules of the road:
+ *  - Only `opacity` and `transform` are animated on entry, so it stays on the GPU and never reflows.
+ *  - Entrances use `backwards` fill, so once finished the element is back to plain CSS and hover
+ *    transforms keep working.
+ *  - Nothing here runs for people who ask for reduced motion: the whole file sits inside the media query.
+ */
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  /* ---- Keyframes ------------------------------------------------------------------------------ */
+
+  @keyframes rise-in {
+    from {
+      opacity: 0;
+      transform: translateY(var(--rise));
+    }
+  }
+
+  @keyframes scale-in {
+    from {
+      opacity: 0;
+      transform: scale(0.97);
+    }
+  }
+
+  @keyframes bar-grow {
+    from {
+      transform: scaleX(0);
+    }
+  }
+
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      transform: translateY(14px) scale(0.97);
+    }
+  }
+
+  @keyframes toast-out {
+    to {
+      opacity: 0;
+      transform: translateY(8px) scale(0.98);
+    }
+  }
+
+  @keyframes drift {
+    from {
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+    to {
+      transform: translate3d(-6vw, 5vh, 0) scale(1.12);
+    }
+  }
+
+  @keyframes float {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-5px);
+    }
+  }
+
+  /* ---- Pages and staggered entrances ---------------------------------------------------------- */
+
+  /* A new route remounts `.page` / `.settings` (keyed in App), so each screen glides in as its own. */
+  .page > *,
+  .settings > *,
+  .stagger > * {
+    animation: rise-in var(--t-enter) var(--ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * var(--stagger));
+  }
+
+  .page > :nth-child(1),
+  .settings > :nth-child(1),
+  .stagger > :nth-child(1) { --i: 0; }
+  .page > :nth-child(2),
+  .settings > :nth-child(2),
+  .stagger > :nth-child(2) { --i: 1; }
+  .page > :nth-child(3),
+  .settings > :nth-child(3),
+  .stagger > :nth-child(3) { --i: 2; }
+  .page > :nth-child(4),
+  .settings > :nth-child(4),
+  .stagger > :nth-child(4) { --i: 3; }
+  .page > :nth-child(5),
+  .settings > :nth-child(5),
+  .stagger > :nth-child(5) { --i: 4; }
+  .page > :nth-child(6),
+  .settings > :nth-child(6),
+  .stagger > :nth-child(6) { --i: 5; }
+  .page > :nth-child(n + 7),
+  .settings > :nth-child(n + 7),
+  .stagger > :nth-child(7) { --i: 6; }
+  .stagger > :nth-child(8) { --i: 7; }
+  .stagger > :nth-child(9) { --i: 8; }
+  .stagger > :nth-child(10) { --i: 9; }
+  .stagger > :nth-child(11) { --i: 10; }
+  .stagger > :nth-child(12) { --i: 11; }
+  .stagger > :nth-child(n + 13) { --i: 12; }
+
+  /* Question table: the header is the first child, so rows start at the second. Only the first screenful
+     animates; the rest are plain so a 200-row sheet opens instantly. */
+  .question-table.stagger > .table-header {
+    animation: none;
+  }
+  .question-table.stagger > .question-row:nth-child(n + 16) {
+    animation: none;
+  }
+
+  /* Items that stagger inside a card must not also stagger the card's own children twice. */
+  .stats.stagger > .stat {
+    animation-name: scale-in;
+  }
+
+  /* ---- Surfaces: lift, glow and press ---------------------------------------------------------- */
+
+  .btn:hover:not(:disabled),
+  .company-card:hover,
+  .theme-card:hover {
+    transform: translateY(var(--lift));
+  }
+
+  .btn:active:not(:disabled),
+  .company-card:active,
+  .theme-card:active {
+    transform: var(--press);
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 32%, transparent);
+  }
+
+  .company-card,
+  .theme-card,
+  .list-row {
+    transition:
+      border-color var(--dur) var(--ease),
+      box-shadow calc(var(--dur) * 2) var(--ease-out),
+      background var(--dur) var(--ease),
+      transform calc(var(--dur) * 1.6) var(--ease-out);
+  }
+
+  .company-card:hover {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong));
+  }
+
+  .list-row:hover {
+    background: color-mix(in srgb, var(--hover) 55%, transparent);
+  }
+
+  .crumb svg {
+    transition: transform calc(var(--dur) * 1.6) var(--ease-out);
+  }
+
+  .crumb:hover svg {
+    transform: translateX(calc(var(--lift) * 3));
+  }
+
+  /* ---- Sidebar: an accent tab that slides in on the active item -------------------------------- */
+
+  [data-theme='beige'] .nav-item,
+  [data-theme='beige'] .side-link,
+  [data-theme='claude-dark'] .nav-item,
+  [data-theme='claude-dark'] .side-link,
+  [data-theme='black'] .nav-item,
+  [data-theme='black'] .side-link {
+    position: relative;
+  }
+
+  [data-theme='beige'] .nav-item::before,
+  [data-theme='beige'] .side-link::before,
+  [data-theme='claude-dark'] .nav-item::before,
+  [data-theme='claude-dark'] .side-link::before,
+  [data-theme='black'] .nav-item::before,
+  [data-theme='black'] .side-link::before {
+    content: '';
+    position: absolute;
+    left: -6px;
+    top: 22%;
+    bottom: 22%;
+    width: 3px;
+    border-radius: 3px;
+    background: var(--accent);
+    transform: scaleY(0);
+    transition: transform calc(var(--dur) * 2.4) var(--ease-spring);
+  }
+
+  [data-theme='beige'] .nav-item.active::before,
+  [data-theme='beige'] .side-link.active::before,
+  [data-theme='claude-dark'] .nav-item.active::before,
+  [data-theme='claude-dark'] .side-link.active::before,
+  [data-theme='black'] .nav-item.active::before,
+  [data-theme='black'] .side-link.active::before {
+    transform: scaleY(1);
+  }
+
+  .nav-item svg,
+  .side-link .dot {
+    transition:
+      transform calc(var(--dur) * 1.6) var(--ease-spring),
+      color var(--dur) var(--ease);
+  }
+
+  .nav-item:hover svg {
+    transform: scale(1.12);
+  }
+
+  .side-link:hover .dot {
+    transform: scale(1.35);
+  }
+
+  /* ---- Progress: bars fill in, numbers count up ------------------------------------------------ */
+
+  .bar > span {
+    transform-origin: left center;
+    animation: bar-grow var(--t-slow) var(--ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * var(--stagger) + var(--dur));
+  }
+
+  .stack-bar > span {
+    transform-origin: left center;
+    animation: bar-grow var(--t-slow) var(--ease-out) backwards;
+  }
+
+  .stack-bar > span:nth-child(2) {
+    animation-delay: calc(var(--stagger) * 2);
+  }
+  .stack-bar > span:nth-child(3) {
+    animation-delay: calc(var(--stagger) * 4);
+  }
+  .stack-bar > span:nth-child(4) {
+    animation-delay: calc(var(--stagger) * 6);
+  }
+
+  /* ---- Table controls: springy ticks, hearts and redo arrows ----------------------------------- */
+
+  .done-toggle svg {
+    transform: scale(0) rotate(-40deg);
+    transition: transform calc(var(--dur) * 3) var(--ease-spring);
+  }
+
+  .done-toggle.checked svg {
+    transform: scale(1) rotate(0);
+  }
+
+  .done-toggle {
+    transition:
+      background var(--dur) var(--ease),
+      border-color var(--dur) var(--ease),
+      box-shadow calc(var(--dur) * 3) var(--ease-out),
+      transform calc(var(--dur) * 1.6) var(--ease-spring);
+  }
+
+  .done-toggle:hover:not(.checked) {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+
+  .toggle-icon svg {
+    transition: transform calc(var(--dur) * 2.4) var(--ease-spring);
+  }
+
+  .toggle-icon:active svg {
+    transform: scale(0.78);
+  }
+
+  .toggle-icon.active.fav svg {
+    transform: scale(1.14);
+  }
+
+  .toggle-icon.active:not(.fav) svg {
+    transform: rotate(180deg);
+  }
+
+  .count-stepper button {
+    transition:
+      background var(--dur) var(--ease),
+      transform calc(var(--dur) * 1.6) var(--ease-spring);
+  }
+
+  .count-stepper button:active {
+    transform: scale(0.85);
+  }
+
+  /* Rows follow the pointer a little: a soft wash and the question name eases in. */
+  .question-row {
+    transition:
+      background var(--dur) var(--ease),
+      box-shadow var(--dur) var(--ease);
+  }
+
+  .question-cell strong {
+    transition: color var(--dur) var(--ease);
+  }
+
+  /* ---- Overlays ----------------------------------------------------------------------------------- */
+
+  .select-menu {
+    animation: scale-in calc(var(--dur) * 1.6) var(--ease-out);
+    transform-origin: top center;
+  }
+
+  .question-details {
+    animation: slide-in calc(var(--dur) * 3) var(--ease-out);
+  }
+
+  .question-details.stagger > * {
+    animation-duration: calc(var(--t-enter) * 1.2);
+    animation-delay: calc(var(--dur) + var(--i, 0) * var(--stagger));
+  }
+
+  .drawer-scrim {
+    animation: fade-in calc(var(--dur) * 2) var(--ease-out);
+  }
+
+  .toast {
+    /* In on arrival, out just before App removes it (its timer is 3.2s). */
+    animation:
+      toast-in calc(var(--dur) * 3) var(--ease-spring),
+      toast-out calc(var(--dur) * 2) var(--ease) 2.9s forwards;
+  }
+
+  .panel.import,
+  .detected,
+  .add-question {
+    animation: rise-in var(--t-enter) var(--ease-out) backwards;
+  }
+
+  /* ---- Empty states -------------------------------------------------------------------------------- */
+
+  [data-theme='beige'] .empty-state svg,
+  [data-theme='claude-dark'] .empty-state svg,
+  [data-theme='black'] .empty-state svg {
+    animation: float 3.6s ease-in-out infinite;
+  }
+
+  /* ---- Ambient light: a slow terracotta glow behind the page, only in the Claude and Midnight themes --- */
+
+  .workspace {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .workspace::before {
+    content: '';
+    position: fixed;
+    top: -24vh;
+    right: -12vw;
+    z-index: -1;
+    width: 62vw;
+    height: 62vw;
+    max-width: 900px;
+    max-height: 900px;
+    border-radius: 50%;
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) calc(var(--ambient) * 100%), transparent), transparent);
+    pointer-events: none;
+    will-change: transform;
+    animation: drift 26s ease-in-out infinite alternate;
+  }
+
+  [data-theme='hacker'] .workspace::before,
+  [data-theme='minimal'] .workspace::before {
+    display: none;
+  }
+
+  /* ---- Switching themes cross-fades colour instead of snapping ----------------------------------- */
+
+  .theme-fade,
+  .theme-fade *,
+  .theme-fade *::before,
+  .theme-fade *::after {
+    transition:
+      background-color 360ms ease,
+      border-color 360ms ease,
+      color 360ms ease,
+      fill 360ms ease,
+      box-shadow 360ms ease !important;
+  }
+}
+
+/* Skipping repeated work while rows are off-screen makes long sheets scroll and filter smoothly. */
+.question-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--row-h);
+}

@@ -81,12 +81,12 @@ describe('sync bundles', () => {
     const remote = buildBundle({
       ...base(),
       progress: {
-        'two-sum': { ...local.progress['two-sum']!, done: false, doneCount: 3, updatedAt: '2026-12-02T00:00:00Z' },
+        'two-sum': { ...local.progress['two-sum']!, done: true, doneCount: 3, updatedAt: '2026-12-02T00:00:00Z' },
         'lru-cache': { ...local.progress['lru-cache']!, redo: false, doneCount: 1, updatedAt: '2026-12-02T00:00:00Z' },
       },
     })
     const merged = mergeBundle(local, remote)
-    expect(merged.state.progress['two-sum']).toMatchObject({ doneCount: 3, done: false })
+    expect(merged.state.progress['two-sum']).toMatchObject({ doneCount: 3, done: true })
     expect(merged.state.progress['lru-cache']).toMatchObject({ redo: true })
     expect(merged.needsPush).toBe(true)
   })

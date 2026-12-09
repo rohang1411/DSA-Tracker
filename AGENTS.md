@@ -34,6 +34,8 @@ Run `npm test`, `npm run lint` and `npm run build` before committing. TypeScript
 6. **Never put the GitHub token in state, exports, bundles, logs or commits.** It lives under its own `localStorage` key (`storage.ts`).
 7. Imported GitHub lists sync as references (repo/ref and every file in `source.parts`), so a list's `source` must stay accurate.
 11. **One list per source.** Files of one company from one source are one list with `windows` as filters, never one list per file. Import through `importGroup`, not `importList`.
+13. **Motion is token-driven.** Put animations in `src/motion.css`, use the motion tokens, animate `transform`/`opacity` only, and keep them under `prefers-reduced-motion: no-preference`. Terminal and Minimal must stay (nearly) still.
+14. **`done` ⇔ `doneCount > 0`.** Change it through `toggleDoneProgress` / `stepDoneCount`; never set one without the other.
 12. **Google sign-in only from a click.** Background Sheets syncs must call `syncTrackerToGoogleSheets(..., { interactive: false })`; never request a token on a timer or effect.
 8. New parsing or merge behaviour needs a test in `src/__tests__/`; use real header shapes (see `importers.test.ts`). New repo layouts or window names go in `structure.test.ts` as a fixture of paths.
 9. **Mind the GitHub API budget.** Never add per-file API calls to a scan or import; use the tree response, the ETag-conditional paths, and the date cache. Sync must stay at one request per edit batch and free (304) when idle. Auto work must back off on errors and rate limits.

@@ -1,4 +1,4 @@
-import { createInitialState, defaultSettings } from './data'
+import { createInitialState, defaultSettings, normalizeProgressMap } from './data'
 import { normalizeQuestionMetadata } from './normalizers'
 import { unifyLegacyLists } from './tracker'
 import type { Progress, QuestionList, Settings, TrackerState } from './types'
@@ -48,7 +48,7 @@ const hydrate = (parsed: Partial<TrackerState>): TrackerState => {
       Object.entries(parsed.questions ?? {}).map(([id, question]) => [id, normalizeQuestionMetadata(question)]),
     ),
     lists,
-    progress: (parsed.progress ?? {}) as Record<string, Progress>,
+    progress: normalizeProgressMap((parsed.progress ?? {}) as Record<string, Progress>),
     activity: parsed.activity ?? [],
     settings: mergeSettings(parsed.settings),
     activeListId: parsed.activeListId && lists[parsed.activeListId] ? parsed.activeListId : 'dashboard',

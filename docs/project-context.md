@@ -148,6 +148,8 @@ Three automatic layers, all built on the **sync bundle** (`sync.ts`):
 - Every progress edit must set `updatedAt` (use `touchProgress`) or sync cannot order it.
 - Table rows are memoised; handlers passed to `ListSheet` must keep stable identities (see `handlers` in `App.tsx`).
 - Themes: every colour, radius, font, density and motion value is a CSS variable set per theme in `index.css`; `themes.css` holds each theme's structural differences. New UI uses the tokens and the shared classes (`.btn`, `.field`, `.chip`, `.panel`, `.bar`, `.select`), never hard-coded colours, and must look right in all five themes. Use `Select`, not `<select>`.
+- Motion lives in `src/motion.css` and is driven by tokens in `index.css` (`--ease-out`, `--t-enter`, `--stagger`, `--rise`, `--lift`, `--ambient`). Terminal and Minimal zero them, Midnight tones them down, and everything sits under `prefers-reduced-motion: no-preference`. Add `stagger` to a container to cascade its children in; animate only `transform`/`opacity`, and use `backwards` fill so hover transforms still work. `AnimatedNumber` counts stats up and keeps the real value in its `aria-label`.
+- Progress invariant: `done` is true exactly when `doneCount > 0`. Use `toggleDoneProgress` / `stepDoneCount` in `tracker.ts`; `normalizeProgress` (`data.ts`) repairs data on load and on sync merge.
 
 ## Known limitations
 

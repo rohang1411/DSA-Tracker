@@ -3,6 +3,7 @@ import clsx from 'clsx'
 import { ArrowLeft, Building2, CheckCircle2, Home, Menu, Plus, Settings, Sparkles, X } from 'lucide-react'
 import './App.css'
 import './themes.css'
+import './motion.css'
 import { ImportPanel } from './components/ImportPanel'
 import type { ImportedListPayload } from './components/ImportPanel'
 import { CompaniesView, CompanyView } from './components/CompanyViews'
@@ -29,11 +30,11 @@ import { slugify } from './importers'
 import { GoogleAuthError, syncTrackerToGoogleSheets } from './sheetsSync'
 import { createPersister, loadState, resetState, setGithubToken } from './storage'
 import { buildBundle, bundleFromText, clearSyncCache, exportBundleText, mergeBundle, repoSlug, syncConfigured, syncWithGithub, checkRepoAccess } from './sync'
-import { addQuestion, colorPool, importGroup, isSystemList, listCompletion, summarizeCompanies, touchProgress } from './tracker'
+import { addQuestion, colorPool, importGroup, isSystemList, listCompletion, removeQuestionFromListState, stepDoneCount, summarizeCompanies, toggleDoneProgress, touchProgress } from './tracker'
 import type { CompanySummary } from './tracker'
 import type { Activity, Confidence, ImportedQuestion, ListSource, Platform, Progress, QuestionList, TrackerState } from './types'
 
-type Toast = { title: string; message: string }
+type Toast = { title: string; message: string; id: number }
 
 /** Automatic Google Sheets writes wait this long after the last edit; each one rewrites every table. */
 const SHEETS_DEBOUNCE_MS = 20_000
@@ -146,7 +147,7 @@ function App() {
 
   const notify = useCallback((title: string, message: string) => {
     if (toastTimeout.current) clearTimeout(toastTimeout.current)
-    setToast({ title, message })
+    setToast({ title, message, id: Date.now() + Math.random() })
     toastTimeout.current = setTimeout(() => setToast(null), 3200)
   }, [])
 
@@ -181,7 +182,13 @@ function App() {
       if (choice === 'system') return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'black' : 'beige'
       return choice === 'light' ? 'beige' : choice === 'dark' ? 'black' : choice
     }
-    root.dataset.theme = resolve()
+    const next = resolve()
+    // Cross-fade colours when the theme changes (not on first load); motion.css reads this class.
+    if (root.dataset.theme && root.dataset.theme !== next) {
+      root.classList.add('theme-fade')
+      window.setTimeout(() => root.classList.remove('theme-fade'), 480)
+    }
+    root.dataset.theme = next
     if (choice !== 'system') return
     const query = window.matchMedia('(prefers-color-scheme: dark)')
     const onChange = () => (root.dataset.theme = resolve())
@@ -192,8 +199,8 @@ function App() {
   // ---- Derived data ---------------------------------------------------------------------------
   const companies = useMemo(() => summarizeCompanies(state), [state])
   const favoriteIds = useMemo(
-    () => Object.entries(state.progress).filter(([, progress]) => progress.favorite).map(([id]) => id),
-    [state.progress],
+    () => Object.entries(state.progress).filter(([id, progress]) => progress.favorite && state.questions[id]).map(([id]) => id),
+    [state.progress, state.questions],
   )
   const allQuestionIds = useMemo(() => Object.keys(state.questions), [state.questions])
 
@@ -256,6 +263,11 @@ function App() {
     [state.progress, state.questions],
   )
 
+  // A new screen starts at the top, instantly (smooth scrolling is for scrolling, not for arriving).
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }, [path])
+
   useEffect(() => {
     const title =
       route.name === 'company' && currentCompany
@@ -292,31 +304,20 @@ function App() {
     () => ({
       toggleDone: (questionId) =>
         mutateProgress(questionId, (progress, title) => {
-          const done = !progress.done
+          const next = toggleDoneProgress(progress)
           return {
-            progress: {
-              ...progress,
-              done,
-              doneCount: done && progress.doneCount === 0 ? 1 : progress.doneCount,
-              lastDoneAt: done ? new Date().toISOString() : progress.lastDoneAt,
-            },
-            action: done ? 'done' : 'reopened',
-            detail: done ? `Marked ${title} done` : `Reopened ${title}`,
+            progress: next,
+            action: next.done ? 'done' : 'reopened',
+            detail: next.done ? `Marked ${title} done` : `Reopened ${title}`,
           }
         }),
       updateDoneCount: (questionId, amount) =>
         mutateProgress(questionId, (progress, title) => {
-          const doneCount = Math.max(0, progress.doneCount + amount)
+          const next = stepDoneCount(progress, amount)
           return {
-            progress: {
-              ...progress,
-              doneCount,
-              // Dropping to zero solves means it is no longer done.
-              done: doneCount > 0 ? true : false,
-              lastDoneAt: amount > 0 ? new Date().toISOString() : progress.lastDoneAt,
-            },
+            progress: next,
             action: amount > 0 ? 'done' : 'reopened',
-            detail: amount > 0 ? `Solved ${title} again (${doneCount}x)` : `Reduced solve count for ${title}`,
+            detail: amount > 0 ? `Solved ${title} again (${next.doneCount}x)` : `Reduced solve count for ${title}`,
           }
         }),
       setConfidence: (questionId, confidence: Confidence) =>
@@ -354,6 +355,12 @@ function App() {
     const name = newListName.trim()
     const id = slugify(name)
     if (!id || isSystemList(id)) return
+    const clash = stateRef.current.lists[id]
+    if (clash && (clash.source || clash.company)) {
+      // Never turn an imported list into a custom one by reusing its name.
+      notify('Name already used', `"${clash.name}" is an imported list. Pick a different name.`)
+      return
+    }
     const now = new Date().toISOString()
     update((current) => ({
       ...current,
@@ -408,17 +415,7 @@ function App() {
   const removeQuestionFromList = useCallback(
     (listId: string, questionId: string) => {
       if (isSystemList(listId)) return
-      update((current) => {
-        const list = current.lists[listId]
-        if (!list) return current
-        return {
-          ...current,
-          lists: {
-            ...current.lists,
-            [listId]: { ...list, questionIds: list.questionIds.filter((id) => id !== questionId), updatedAt: new Date().toISOString() },
-          },
-        }
-      })
+      update((current) => removeQuestionFromListState(current, listId, questionId))
       notify('Question removed', 'The question was removed from this list only.')
     },
     [notify, update],
@@ -1077,7 +1074,7 @@ function App() {
             notify={notify}
           />
         ) : (
-          <div className="page">
+          <div className="page" key={path}>
             <header className="page-head">
               <div>
                 {crumb && (
@@ -1131,7 +1128,7 @@ function App() {
           </div>
         )}
       </main>
-      {toast && <ToastNotice toast={toast} />}
+      {toast && <ToastNotice key={toast.id} toast={toast} />}
     </div>
   )
 }

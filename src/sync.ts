@@ -1,4 +1,4 @@
-import { createProgress } from './data'
+import { createProgress, normalizeProgress } from './data'
 import { githubFetch, GithubError, parseGithubUrl } from './github'
 import { getGithubToken } from './storage'
 import { unifyLegacyLists } from './tracker'
@@ -131,7 +131,7 @@ export const mergeBundle = (state: TrackerState, incoming: SyncBundle): MergeRes
   Object.entries(remote.progress).forEach(([id, theirs]) => {
     const mine = progress[id]
     if (!mine || isDefaultProgress(mine) || time(theirs.updatedAt) > time(mine.updatedAt)) {
-      progress[id] = { ...createProgress(), ...theirs }
+      progress[id] = normalizeProgress({ ...createProgress(), ...theirs })
     }
   })
 

@@ -67,7 +67,7 @@ export function CompaniesView({ companies, open, onImport }: CompaniesProps) {
           <span>Paste a GitHub link to a company-wise repo above. Folders become companies and time windows become filters.</span>
         </div>
       ) : (
-        <div className="company-grid">
+        <div className="company-grid stagger">
           {shown.map((company) => {
             const percent = company.questionIds.length ? Math.round((company.done / company.questionIds.length) * 100) : 0
             return (
@@ -252,7 +252,7 @@ export function CompanyView({ company, state, open, onImport, deleteList, refres
         {sources.length > 1 && <Select label="Source" value={source} onChange={setSource} options={sourceOptions} />}
       </div>
 
-      <div className="panel list-rows">
+      <div className="panel list-rows stagger">
         {shown.map((list) => renderRow(list))}
         {showEverything && renderRow(everything, true)}
         {shown.length === 0 && !showEverything && <p className="empty-copy" style={{ padding: '18px 22px' }}>No lists match. Add one with the button above.</p>}

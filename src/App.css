@@ -1200,7 +1200,12 @@ button.simple-row:hover {
   overflow-x: auto;
   border: var(--bw) solid var(--border);
   border-radius: var(--r-lg);
-  background: var(--surface);
+  background:
+    linear-gradient(to right, var(--surface) 30%, transparent) left center / 28px 100% no-repeat local,
+    linear-gradient(to left, var(--surface) 30%, transparent) right center / 28px 100% no-repeat local,
+    linear-gradient(to right, var(--border), transparent) left center / 10px 100% no-repeat scroll,
+    linear-gradient(to left, var(--border), transparent) right center / 10px 100% no-repeat scroll,
+    var(--surface);
 }
 
 .question-table > * {
@@ -1674,7 +1679,8 @@ button.simple-row:hover {
 
 .theme-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  max-width: 720px;
   gap: 10px;
   padding: 14px 0 4px;
 }
@@ -1951,4 +1957,10 @@ button.simple-row:hover {
 .question-row .select.is-open {
   border-color: var(--border-strong);
   background: var(--surface);
+}
+
+@media (max-width: 640px) {
+  .theme-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

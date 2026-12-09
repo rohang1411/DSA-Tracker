@@ -95,3 +95,29 @@ export const createInitialState = (): TrackerState => ({
 })
 
 export const createProgress = defaultProgress
+
+/**
+ * One rule keeps a question's numbers consistent: it is done exactly when it has been solved at least once.
+ * Older versions let "untick" keep the solve count, leaving records that were "not done" with N solves.
+ * Returns the same object when nothing needed fixing, so identity-based change detection stays cheap.
+ */
+export const normalizeProgress = (progress: Progress): Progress => {
+  const count = Number.isFinite(progress.doneCount) ? Math.max(0, Math.floor(progress.doneCount)) : 0
+  const confidence = confidenceLevels.includes(progress.confidence) ? progress.confidence : 'Low'
+  const done = Boolean(progress.done)
+  const doneCount = done ? Math.max(1, count) : 0
+  const lastDoneAt = done ? progress.lastDoneAt : undefined
+  if (done === progress.done && doneCount === progress.doneCount && confidence === progress.confidence && lastDoneAt === progress.lastDoneAt) return progress
+  return { ...progress, done, doneCount, confidence, lastDoneAt }
+}
+
+export const normalizeProgressMap = (map: Record<string, Progress>) => {
+  let changed = false
+  const next: Record<string, Progress> = {}
+  Object.entries(map).forEach(([id, value]) => {
+    const fixed = normalizeProgress(value)
+    if (fixed !== value) changed = true
+    next[id] = fixed
+  })
+  return changed ? next : map
+}

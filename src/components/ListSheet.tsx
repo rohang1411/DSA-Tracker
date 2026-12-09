@@ -396,16 +396,16 @@ export function ListSheet({
   // [minimum px, grid track]. The table scrolls sideways instead of clipping when the window is narrow.
   const tracks: ([number, string] | null)[] = [
     [60, '60px'], // done
-    [210, 'minmax(210px, 1.4fr)'], // question
-    [118, 'minmax(118px, .6fr)'], // platform links
+    [190, 'minmax(190px, 1.4fr)'], // question
+    [100, 'minmax(100px, .6fr)'], // platform links
     settings.showDifficulty ? [96, '96px'] : null,
     showFrequency ? [64, '64px'] : null,
     [118, '118px'], // count
-    [160, '160px'], // confidence
+    [148, 'minmax(148px, .7fr)'], // confidence
     [46, '46px'], // redo
     [50, '50px'], // favorite
-    settings.showTopics ? [190, 'minmax(190px, 1fr)'] : null,
-    settings.showNotes ? [160, 'minmax(160px, .9fr)'] : null,
+    settings.showTopics ? [150, 'minmax(150px, 1fr)'] : null,
+    settings.showNotes ? [130, 'minmax(130px, .9fr)'] : null,
   ]
   const active = tracks.filter((track): track is [number, string] => Boolean(track))
   const columns = active.map(([, css]) => css).join(' ')
@@ -561,7 +561,7 @@ export function ListSheet({
         </span>
       </section>
 
-      <div className={clsx('question-table', settings.compactMode && 'compact')} style={{ ['--row-min' as string]: `${minWidth}px` }}>
+      <div key={activeWindow} className={clsx('question-table stagger', settings.compactMode && 'compact')} style={{ ['--row-min' as string]: `${minWidth}px` }}>
         <div className="table-row table-header" style={{ gridTemplateColumns: columns }}>
           <span>Done</span>
           <span>Question</span>
@@ -625,7 +625,7 @@ export function ListSheet({
       {selected && selectedProgress && (
         <>
           <div className="drawer-scrim" onClick={() => setSelectedId(null)} />
-          <aside className="question-details" role="dialog" aria-label={`Details for ${selected.title}`}>
+          <aside className="question-details stagger" role="dialog" aria-label={`Details for ${selected.title}`}>
             <div className="details-head">
               <h2>{selected.title}</h2>
               <button type="button" className="icon-btn" onClick={() => setSelectedId(null)} aria-label="Close details">

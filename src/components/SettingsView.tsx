@@ -105,7 +105,7 @@ export function SettingsView({
         <section className="set-section" aria-labelledby="set-appearance">
           <h2 id="set-appearance">Appearance</h2>
           <p>Each theme changes layout density, shapes, typography and how controls respond, not just colour.</p>
-          <div className="theme-grid" role="radiogroup" aria-label="Theme">
+          <div className="theme-grid stagger" role="radiogroup" aria-label="Theme">
             {themeOptions.map((theme) => {
               const active = s.theme === theme.id || (theme.id === 'beige' && s.theme === 'light') || (theme.id === 'black' && s.theme === 'dark')
               return (

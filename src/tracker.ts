@@ -621,3 +621,40 @@ export const touchProgress = (progress: Progress, now = new Date().toISOString()
   ...progress,
   updatedAt: now,
 })
+
+/**
+ * Progress transitions. "Done" and "solved at least once" always agree: ticking makes the count at least 1,
+ * unticking (or stepping the count down to 0) resets it and clears the last-solved date.
+ */
+export const toggleDoneProgress = (progress: Progress, now = new Date().toISOString()): Progress => {
+  const done = !progress.done
+  return { ...progress, done, doneCount: done ? Math.max(1, progress.doneCount) : 0, lastDoneAt: done ? now : undefined }
+}
+
+export const stepDoneCount = (progress: Progress, amount: number, now = new Date().toISOString()): Progress => {
+  const doneCount = Math.max(0, progress.doneCount + amount)
+  return {
+    ...progress,
+    doneCount,
+    done: doneCount > 0,
+    lastDoneAt: doneCount === 0 ? undefined : amount > 0 ? now : progress.lastDoneAt,
+  }
+}
+
+/** Removes one question from one list only. Its rank, frequency and window tags in that list go with it. */
+export const removeQuestionFromListState = (state: TrackerState, listId: string, questionId: string, now = new Date().toISOString()): TrackerState => {
+  const list = state.lists[listId]
+  if (!list) return state
+  return {
+    ...state,
+    lists: {
+      ...state.lists,
+      [listId]: {
+        ...list,
+        questionIds: list.questionIds.filter((id) => id !== questionId),
+        entries: list.entries ? Object.fromEntries(Object.entries(list.entries).filter(([id]) => id !== questionId)) : list.entries,
+        updatedAt: now,
+      },
+    },
+  }
+}

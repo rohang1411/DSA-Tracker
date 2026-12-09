@@ -229,7 +229,7 @@ export function ImportPanel({ company, onImport }: Props) {
             </button>
           </div>
 
-          <div className="scan-list">
+          <div className="scan-list stagger">
             {matches.slice(0, MAX_ROWS).map((candidate) => (
               <label key={candidate.path} className="scan-row">
                 <input type="checkbox" className="check" checked={selected.has(candidate.path)} onChange={() => toggle(candidate.path)} />

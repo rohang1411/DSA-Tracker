@@ -1964,3 +1964,95 @@ button.simple-row:hover {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ---- Interview feed: follow-ups in the details drawer ------------------------------------------- */
+
+.followups-summary,
+.followups-note {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.followup-list {
+  display: grid;
+  gap: 14px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.followup {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.followup .done-toggle {
+  margin-top: 1px;
+}
+
+.followup-body {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.followup-body p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.followup.practised .followup-body > p {
+  color: var(--text-2);
+}
+
+.followup-delta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.followup-sources {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.followup-sources li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.followup-sources a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--accent);
+}
+
+.followup-rewordings {
+  display: grid;
+  gap: 10px;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+.followup-rewordings summary {
+  cursor: pointer;
+  color: var(--text-2);
+}
+
+.followup-rewordings[open] summary {
+  margin-bottom: 10px;
+}

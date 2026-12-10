@@ -28,9 +28,10 @@ import { createInitialState, createProgress, platforms } from './data'
 import { fetchGroupParts } from './github'
 import { slugify } from './importers'
 import { GoogleAuthError, syncTrackerToGoogleSheets } from './sheetsSync'
+import { useFeed } from './useFeed'
 import { createPersister, loadState, resetState, setGithubToken } from './storage'
 import { buildBundle, bundleFromText, clearSyncCache, exportBundleText, mergeBundle, repoSlug, syncConfigured, syncWithGithub, checkRepoAccess } from './sync'
-import { addQuestion, colorPool, importGroup, isSystemList, listCompletion, removeQuestionFromListState, stepDoneCount, summarizeCompanies, toggleDoneProgress, touchProgress } from './tracker'
+import { addQuestion, colorPool, importGroup, isSystemList, listCompletion, removeQuestionFromListState, stepDoneCount, summarizeCompanies, toggleDoneProgress, toggleFollowUpProgress, touchProgress } from './tracker'
 import type { CompanySummary } from './tracker'
 import type { Activity, Confidence, ImportedQuestion, ListSource, Platform, Progress, QuestionList, TrackerState } from './types'
 
@@ -106,6 +107,7 @@ const parseRoute = (path: string): Route => {
 
 function App() {
   const [state, setState] = useState(loadState)
+  const feed = useFeed()
   const stateRef = useRef(state)
   const [path, navigate] = useRoute()
   const route = parseRoute(path)
@@ -339,6 +341,14 @@ function App() {
           progress: { ...progress, favorite: !progress.favorite },
           action: 'favorite',
           detail: progress.favorite ? `Removed ${title} from favorites` : `Added ${title} to favorites`,
+        })),
+      toggleFollowUp: (questionId, variationId) =>
+        update((current) => ({
+          ...current,
+          progress: {
+            ...current.progress,
+            [questionId]: touchProgress(toggleFollowUpProgress(current.progress[questionId] ?? createProgress(), variationId)),
+          },
         })),
       toggleRedo: (questionId) =>
         mutateProgress(questionId, (progress, title) => ({
@@ -911,6 +921,7 @@ function App() {
       refreshList={refreshList}
       refreshing={refreshingIds.includes(activeList.id)}
       allLists={lists}
+      feed={feed}
     />
   ) : null
 

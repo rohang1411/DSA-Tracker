@@ -641,6 +641,12 @@ export const stepDoneCount = (progress: Progress, amount: number, now = new Date
   }
 }
 
+/** Marks one reported follow-up practised, or clears it. The mark keeps its timestamp so a clear also syncs. */
+export const toggleFollowUpProgress = (progress: Progress, variationId: string, now = new Date().toISOString()): Progress => {
+  const done = !progress.followUps?.[variationId]?.done
+  return { ...progress, followUps: { ...progress.followUps, [variationId]: { done, updatedAt: now } } }
+}
+
 /** Removes one question from one list only. Its rank, frequency and window tags in that list go with it. */
 export const removeQuestionFromListState = (state: TrackerState, listId: string, questionId: string, now = new Date().toISOString()): TrackerState => {
   const list = state.lists[listId]

@@ -4,7 +4,9 @@ import { ArrowDown, ArrowUp, ArrowUpRight, Check, ExternalLink, Heart, Pencil, P
 import { confidenceLevels, createProgress, platforms } from '../data'
 import { isSystemList, listCompletion, windowCounts } from '../tracker'
 import { confidenceClass, difficultyRank, formatDate, formatDay, formatNumber, platformMeta, timeAgo } from '../ui'
+import { FollowUps } from './FollowUps'
 import { Select } from './Select'
+import type { FeedIndex } from '../feed'
 import type { Confidence, ListEntry, Platform, Progress, Question, QuestionList, Settings, TrackerState } from '../types'
 
 export type SheetHandlers = {
@@ -14,6 +16,7 @@ export type SheetHandlers = {
   updateNotes: (questionId: string, notes: string) => void
   toggleFavorite: (questionId: string) => void
   toggleRedo: (questionId: string) => void
+  toggleFollowUp: (questionId: string, variationId: string) => void
 }
 
 type SortKey = 'rank' | 'frequency' | 'acceptance' | 'title' | 'difficulty' | 'topics' | 'count' | 'confidence' | 'lastDone'
@@ -249,6 +252,8 @@ export type ListSheetProps = {
   refreshList?: (listId: string) => void
   refreshing?: boolean
   allLists: QuestionList[]
+  /** Parsed interview feed; undefined when none is loaded, in which case no follow-up UI appears. */
+  feed?: FeedIndex
 }
 
 export function ListSheet({
@@ -262,6 +267,7 @@ export function ListSheet({
   refreshList,
   refreshing,
   allLists,
+  feed,
 }: ListSheetProps) {
   const entries = list.entries
   const hasFrequency = useMemo(() => Boolean(entries && Object.values(entries).some((entry) => entry.frequency !== undefined)), [entries])
@@ -662,6 +668,14 @@ export function ListSheet({
                 </span>
               )}
             </div>
+            <FollowUps
+              key={selected.id}
+              feed={feed}
+              questionId={selected.id}
+              title={selected.title}
+              progress={selectedProgress}
+              onToggle={handlers.toggleFollowUp}
+            />
             {selectedEntry?.extra && (
               <div className="details-section">
                 <h3>From the source list</h3>

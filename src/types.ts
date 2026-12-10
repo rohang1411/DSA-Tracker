@@ -121,9 +121,13 @@ export type Progress = {
   redo?: boolean
   lastDoneAt?: string
   notes: string
+  /** Reported interview follow-ups the user has practised, by feed variation id. Merged key by key across devices. */
+  followUps?: Record<string, FollowUpMark>
   /** Last local edit; used to merge progress between devices (newest wins per question). */
   updatedAt?: string
 }
+
+export type FollowUpMark = { done: boolean; updatedAt: string }
 
 export type Activity = {
   id: string

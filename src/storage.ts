@@ -1,5 +1,6 @@
-import { createInitialState, defaultSettings } from './data'
+import { createInitialState, defaultSettings, normalizeProgressMap } from './data'
 import { normalizeQuestionMetadata } from './normalizers'
+import { unifyLegacyLists } from './tracker'
 import type { Progress, QuestionList, Settings, TrackerState } from './types'
 
 /**
@@ -25,7 +26,12 @@ const mergeSettings = (stored: Partial<Settings> | undefined): Settings => ({
   ...stored,
   sync: { ...defaultSettings.sync, ...stored?.sync, status: 'idle' },
   backup: { ...defaultSettings.backup, ...stored?.backup, status: 'idle' },
-  googleSheets: { ...defaultSettings.googleSheets, ...stored?.googleSheets },
+  // A tab closed mid-sync must not leave "syncing" behind: that status blocks automatic syncs.
+  googleSheets: {
+    ...defaultSettings.googleSheets,
+    ...stored?.googleSheets,
+    status: stored?.googleSheets?.status === 'syncing' ? 'ready' : (stored?.googleSheets?.status ?? defaultSettings.googleSheets.status),
+  },
   enabledPlatforms: { ...defaultSettings.enabledPlatforms, ...stored?.enabledPlatforms },
 })
 
@@ -37,17 +43,20 @@ const hydrate = (parsed: Partial<TrackerState>): TrackerState => {
   lists.dashboard ??= fallback.lists.dashboard
   lists.favorites ??= fallback.lists.favorites
 
-  return {
+  const hydrated: TrackerState = {
     questions: Object.fromEntries(
       Object.entries(parsed.questions ?? {}).map(([id, question]) => [id, normalizeQuestionMetadata(question)]),
     ),
     lists,
-    progress: (parsed.progress ?? {}) as Record<string, Progress>,
+    progress: normalizeProgressMap((parsed.progress ?? {}) as Record<string, Progress>),
     activity: parsed.activity ?? [],
     settings: mergeSettings(parsed.settings),
     activeListId: parsed.activeListId && lists[parsed.activeListId] ? parsed.activeListId : 'dashboard',
     deletedLists: parsed.deletedLists ?? {},
   }
+  // Older versions kept one list per file (Amazon 30 days, 3 months...). They become one list per source.
+  const unified = unifyLegacyLists(hydrated)
+  return unified.lists[unified.activeListId] ? unified : { ...unified, activeListId: 'dashboard' }
 }
 
 export const loadState = (): TrackerState => {

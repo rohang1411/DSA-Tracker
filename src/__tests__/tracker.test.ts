@@ -3,7 +3,7 @@ import { createInitialState } from '../data'
 import { describePath, parseGithubUrl } from '../github'
 import { parseListText } from '../importers'
 import { buildBundle, bundleFromText, exportBundleText, mergeBundle, repoSlug } from '../sync'
-import { importList, summarizeCompanies } from '../tracker'
+import { importList, summarizeCompanies, unifyLegacyLists } from '../tracker'
 
 const csv = (rows: string[]) => `Difficulty,Title,Frequency,Link\n${rows.join('\n')}\n`
 const amazonAll = csv([
@@ -71,7 +71,8 @@ describe('GitHub paths', () => {
 })
 
 describe('sync bundles', () => {
-  const base = () => importList(createInitialState(), githubInput('a-all', amazonAll, 'All time')).state
+  // A list imported by an older version is folded into one unified list when loaded, as the app does.
+  const base = () => unifyLegacyLists(importList(createInitialState(), githubInput('o-r-amazon', amazonAll, 'All time')).state)
 
   it('newest edit wins per question, in both directions', () => {
     const local = base()
@@ -80,12 +81,12 @@ describe('sync bundles', () => {
     const remote = buildBundle({
       ...base(),
       progress: {
-        'two-sum': { ...local.progress['two-sum']!, done: false, doneCount: 3, updatedAt: '2026-12-02T00:00:00Z' },
+        'two-sum': { ...local.progress['two-sum']!, done: true, doneCount: 3, updatedAt: '2026-12-02T00:00:00Z' },
         'lru-cache': { ...local.progress['lru-cache']!, redo: false, doneCount: 1, updatedAt: '2026-12-02T00:00:00Z' },
       },
     })
     const merged = mergeBundle(local, remote)
-    expect(merged.state.progress['two-sum']).toMatchObject({ doneCount: 3, done: false })
+    expect(merged.state.progress['two-sum']).toMatchObject({ doneCount: 3, done: true })
     expect(merged.state.progress['lru-cache']).toMatchObject({ redo: true })
     expect(merged.needsPush).toBe(true)
   })
@@ -99,22 +100,22 @@ describe('sync bundles', () => {
 
   it('syncs GitHub lists as references and asks the other device to download them', () => {
     const remote = buildBundle(base())
-    expect(remote.lists['a-all']?.questionIds).toEqual([])
+    expect(remote.lists['o-r-amazon']?.questionIds).toEqual([])
     const fresh = mergeBundle(createInitialState(), remote)
-    expect(fresh.restore.map((list) => list.id)).toEqual(['a-all'])
+    expect(fresh.restore.map((list) => list.id)).toEqual(['o-r-amazon'])
   })
 
   it('does not resurrect a list deleted on another device', () => {
     const local = base()
-    const remote = { ...buildBundle(local), lists: {}, deletedLists: { 'a-all': '2999-01-01T00:00:00Z' } }
-    expect(mergeBundle(local, remote).state.lists['a-all']).toBeUndefined()
+    const remote = { ...buildBundle(local), lists: {}, deletedLists: { 'o-r-amazon': '2999-01-01T00:00:00Z' } }
+    expect(mergeBundle(local, remote).state.lists['o-r-amazon']).toBeUndefined()
   })
 
   it('round-trips through an exported file and accepts full backups', () => {
     const state = base()
     const bundle = bundleFromText(exportBundleText(state))
-    expect(Object.keys(bundle.lists)).toEqual(['a-all'])
-    expect(bundleFromText(JSON.stringify(state)).lists['a-all']).toBeDefined()
+    expect(Object.keys(bundle.lists)).toEqual(['o-r-amazon'])
+    expect(bundleFromText(JSON.stringify(state)).lists['o-r-amazon']).toBeDefined()
     expect(() => bundleFromText('{"hello":1}')).toThrow()
   })
 })

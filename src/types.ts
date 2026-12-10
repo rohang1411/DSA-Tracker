@@ -14,7 +14,7 @@ export type Platform =
   | 'HackerEarth'
   | 'NeetCode'
 
-export type ThemePreference = 'system' | 'beige' | 'black' | 'hacker' | 'minimal' | 'light' | 'dark'
+export type ThemePreference = 'system' | 'beige' | 'claude-dark' | 'black' | 'hacker' | 'minimal' | 'light' | 'dark'
 
 export type Question = {
   id: string
@@ -41,6 +41,29 @@ export type ListSource = {
   path?: string
   /** File name for uploaded files. */
   fileName?: string
+  /**
+   * Lists built from several files of one source (a company's `30 days`, `3 months`... files) keep every
+   * file here, so Refresh can re-download them all and they sync as references.
+   */
+  parts?: SourcePart[]
+}
+
+/** One file (or sheet) that feeds a unified list, and the time window it stands for. */
+export type SourcePart = {
+  path?: string
+  fileName?: string
+  /** Key of the time window this file covers; absent when the file is not a window. */
+  window?: string
+}
+
+/** A time window (or other variant) that questions in a list can be filtered by. */
+export type WindowInfo = {
+  /** Stable key, e.g. "30d", "3m", "1y", "all". */
+  key: string
+  /** Display label, e.g. "Last 30 days". */
+  label: string
+  /** Sort position: shorter windows first, "all time" last. */
+  rank: number
 }
 
 /** Per-list facts about a question (frequency etc.). Progress is NOT stored here; it is global per question. */
@@ -51,6 +74,17 @@ export type ListEntry = {
   acceptance?: number
   /** Any other source columns, preserved verbatim by their original header. */
   extra?: Record<string, string>
+  /**
+   * Set on lists that have time windows: what the question looks like in each window it appears in.
+   * The top-level rank/frequency/acceptance are those of the broadest window.
+   */
+  byWindow?: Record<string, WindowEntry>
+}
+
+export type WindowEntry = {
+  rank: number
+  frequency?: number
+  acceptance?: number
 }
 
 export type QuestionList = {
@@ -63,8 +97,12 @@ export type QuestionList = {
   updatedAt: string
   /** Set for company-wise lists; the list appears under that company. */
   company?: string
-  /** Time window or variant of the list, e.g. "Last 30 days" or "All time". */
+  /** Legacy: one list per file used this for its single time window. Unified lists use `windows`. */
   period?: string
+  /** Time windows questions can be filtered by (narrowest first). One list holds all of a source's windows. */
+  windows?: WindowInfo[]
+  /** Ids this list had before per-file lists were merged into it, so old links still open it. */
+  legacyIds?: string[]
   source?: ListSource
   /** When the source list was last changed upstream (git commit date, file modified time). */
   sourceUpdatedAt?: string
@@ -83,9 +121,13 @@ export type Progress = {
   redo?: boolean
   lastDoneAt?: string
   notes: string
+  /** Reported interview follow-ups the user has practised, by feed variation id. Merged key by key across devices. */
+  followUps?: Record<string, FollowUpMark>
   /** Last local edit; used to merge progress between devices (newest wins per question). */
   updatedAt?: string
 }
+
+export type FollowUpMark = { done: boolean; updatedAt: string }
 
 export type Activity = {
   id: string
@@ -136,7 +178,7 @@ export type Settings = {
     spreadsheetId: string
     enabled: boolean
     lastSyncedAt?: string
-    status: 'idle' | 'needs-config' | 'ready' | 'syncing' | 'synced' | 'error'
+    status: 'idle' | 'needs-config' | 'needs-auth' | 'ready' | 'syncing' | 'synced' | 'error'
     message: string
   }
 }
@@ -164,6 +206,8 @@ export type ImportedQuestion = {
   acceptance?: number
   /** Section heading or sheet name the row appeared under. */
   section?: string
+  /** Keys of the time windows the row belongs to when the source itself says so (a column or a tab). */
+  windows?: string[]
   /** Unrecognised source columns, keyed by original header. */
   extra?: Record<string, string>
 }

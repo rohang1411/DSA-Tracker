@@ -1,4 +1,6 @@
+import type { ReactNode } from 'react'
 import type { CompanySummary } from '../tracker'
+import { AnimatedNumber } from './AnimatedNumber'
 import { formatDate } from '../ui'
 import type { Progress, Question, TrackerState } from '../types'
 
@@ -15,12 +17,12 @@ type Props = {
 
 type Slice = { label: string; value: number; color: string }
 
-function Breakdown({ title, total, slices, big }: { title: string; total: number; slices: Slice[]; big?: string }) {
+function Breakdown({ title, total, slices, big }: { title: string; total: number; slices: Slice[]; big?: ReactNode }) {
   return (
     <section className="panel dash-card" aria-label={title}>
       <div className="section-head">
         <h2>{title}</h2>
-        <span className="muted">{total} questions</span>
+        <span className="muted"><AnimatedNumber value={total} /> questions</span>
       </div>
       {big && (
         <div className="big-number">
@@ -39,7 +41,7 @@ function Breakdown({ title, total, slices, big }: { title: string; total: number
           <span className="legend-row" key={slice.label}>
             <i style={{ background: slice.color }} />
             {slice.label}
-            <strong>{slice.value}</strong>
+            <strong><AnimatedNumber value={slice.value} /></strong>
           </span>
         ))}
       </div>
@@ -57,16 +59,16 @@ export function Dashboard({ state, stats, recent, companies, navigate }: Props) 
   const lists = Math.max(Object.keys(state.lists).length - 2, 0)
 
   const cards = [
-    { label: 'Solved', value: `${stats.done}/${stats.total}` },
-    { label: 'Total solves', value: stats.attempts },
-    { label: 'High confidence', value: stats.confident },
-    { label: 'To redo', value: stats.redo },
-    { label: 'Lists', value: lists },
+    { label: 'Solved', value: (<><AnimatedNumber value={stats.done} />/<AnimatedNumber value={stats.total} /></>) },
+    { label: 'Total solves', value: <AnimatedNumber value={stats.attempts} /> },
+    { label: 'High confidence', value: <AnimatedNumber value={stats.confident} /> },
+    { label: 'To redo', value: <AnimatedNumber value={stats.redo} /> },
+    { label: 'Lists', value: <AnimatedNumber value={lists} /> },
   ]
 
   return (
     <>
-      <section className="stats" aria-label="Totals">
+      <section className="stats stagger" aria-label="Totals">
         {cards.map((card) => (
           <div className="stat" key={card.label}>
             <span>{card.label}</span>
@@ -79,7 +81,7 @@ export function Dashboard({ state, stats, recent, companies, navigate }: Props) 
         <Breakdown
           title="Completion"
           total={stats.total}
-          big={`${percent}%`}
+          big={<AnimatedNumber value={percent} format={(n) => `${n}%`} />}
           slices={[
             { label: 'Done', value: stats.done, color: 'var(--success)' },
             { label: 'Remaining', value: remaining, color: 'var(--border-strong)' },
@@ -105,7 +107,7 @@ export function Dashboard({ state, stats, recent, companies, navigate }: Props) 
               All companies
             </button>
           </div>
-          <div className="simple-list">
+          <div className="simple-list stagger">
             {companies.slice(0, 6).map((company) => (
               <button type="button" className="simple-row" key={company.slug} onClick={() => navigate(`/company/${company.slug}`)}>
                 <strong>{company.name}</strong>
@@ -123,7 +125,7 @@ export function Dashboard({ state, stats, recent, companies, navigate }: Props) 
             <h2>Recently solved</h2>
             {recent.length > 0 && <span className="muted">{recent.length}</span>}
           </div>
-          <div className="simple-list">
+          <div className="simple-list stagger">
             {recent.map((item) => (
               <div className="simple-row" key={`${item.question.id}-${item.progress.lastDoneAt}`}>
                 <strong>{item.question.title}</strong>

@@ -1,4 +1,5 @@
 import { knownCompanies, normalizeCompany } from './normalizers'
+import type { WindowInfo } from './types'
 
 /**
  * Structure detection for list repos. Pure and synchronous, so it is cheap to run on every scan and easy
@@ -22,14 +23,7 @@ import { knownCompanies, normalizeCompany } from './normalizers'
 // Time-window vocabulary
 // ---------------------------------------------------------------------------------------------
 
-export type PeriodInfo = {
-  /** Stable machine key, e.g. "30d", "3m", "6m", "1y", "all", "gt-6m". */
-  key: string
-  /** Human label, e.g. "Last 30 days". */
-  label: string
-  /** Sort position: shorter windows first, "all time" last. */
-  rank: number
-}
+export type PeriodInfo = WindowInfo
 
 const NUMBER_WORDS: Record<string, number> = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
@@ -165,6 +159,18 @@ export const parsePeriod = (text: string): PeriodInfo | null => {
   // "01_30days", "2-all": a leading ordering number in front of the real name.
   if (/^\d+$/.test(tokens[0] ?? '') && tokens.length > 1) return parseTokens(tokens.slice(1))
   return null
+}
+
+/**
+ * A filter option for any label or name: known time windows resolve to their canonical key, anything else
+ * ("Easy", "Premium") becomes a custom filter keyed by its letters, so the same text always gives the same key.
+ */
+export const windowFromName = (text: string): WindowInfo | null => {
+  const known = parsePeriod(text)
+  if (known) return known
+  const label = text.replace(/\.[^.]+$/, '').replace(/^\d+\s*[.)_-]\s*/, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim()
+  const key = label.toLowerCase().replace(/[^a-z0-9]+/g, '')
+  return key ? { key: `f-${key}`, label, rank: 5e8 } : null
 }
 
 /** Readable label for a file or folder name: known windows are canonical, anything else is tidied. */
@@ -553,5 +559,5 @@ export const detectStructure = (
 export const describePath = (path: string, repoName = '', learned?: LearnedPatterns) => {
   const result = detectStructure([{ path }], { repoName, learned })
   const hit = result.assignments[0]
-  return { company: hit?.company, period: hit?.period, label: hit?.label ?? path }
+  return { company: hit?.company, period: hit?.period, periodKey: hit?.periodKey, periodRank: hit?.periodRank, label: hit?.label ?? path }
 }

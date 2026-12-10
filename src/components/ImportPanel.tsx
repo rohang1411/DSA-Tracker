@@ -1,18 +1,15 @@
 import { type ChangeEvent, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { FileUp, GitBranch, Loader2, Search } from 'lucide-react'
-import { describePath, fetchList, mapLimit, parseGithubUrl, scanRepo } from '../github'
-import type { FetchedList, ListCandidate, RepoScan } from '../github'
+import { describePath, fetchList, groupFetched, mapLimit, parseGithubUrl, scanRepo } from '../github'
+import type { ListCandidate, RepoScan } from '../github'
 import { parseImportFile } from '../importers'
-import type { ParsedList } from '../importers'
 import { normalizeCompany } from '../normalizers'
+import { groupUploads } from '../tracker'
+import type { GroupInput, UploadedFile } from '../tracker'
 
-export type ImportedListPayload = {
-  /** Present for GitHub imports. */
-  fetched?: FetchedList & { repo: string; path: string }
-  /** Present for uploaded files. */
-  file?: { name: string; parsed: ParsedList; company?: string; lastModified?: string }
-}
+/** One list to create or update. Several files of one source arrive as one payload with several parts. */
+export type ImportedListPayload = { group: GroupInput }
 
 type Props = {
   /** Pre-fill and pin the company (used from a company page). */
@@ -101,6 +98,8 @@ export function ImportPanel({ company, onImport }: Props) {
       fetchList(scan.ref, candidate.path, {
         company: forced ?? candidate.company,
         period: candidate.period,
+        periodKey: candidate.periodKey,
+        periodRank: candidate.periodRank,
         label: candidate.label,
         blobSha: candidate.sha,
         knownDate: scan.knownDates[candidate.path],
@@ -109,18 +108,21 @@ export function ImportPanel({ company, onImport }: Props) {
         skipDate: paths.length > 5,
       }),
     )
-    const ok = results.flatMap((result) =>
-      result.ok ? [{ fetched: { ...result.value, repo: `${scan.ref.owner}/${scan.ref.repo}`, path: result.value.source.path ?? '' } }] : [],
+    const fetched = results.flatMap((result) =>
+      result.ok ? [{ ...result.value, repo: `${scan.ref.owner}/${scan.ref.repo}`, path: result.value.source.path ?? '' }] : [],
     )
     const bad = results.filter((result) => !result.ok)
-    if (ok.length) onImport(ok)
+    // Files of one company from this repo become ONE list; their time windows become its filters.
+    const groups = groupFetched(fetched)
+    if (groups.length) onImport(groups.map((group) => ({ group })))
+    const windows = new Set(fetched.map((item) => item.window?.key).filter(Boolean)).size
     say(
       bad.length
-        ? `Imported ${ok.length}, ${bad.length} failed: ${(bad[0] as { error: Error }).error.message}`
-        : `Imported ${ok.length} list${ok.length === 1 ? '' : 's'}.`,
+        ? `Imported ${fetched.length} file${fetched.length === 1 ? '' : 's'}, ${bad.length} failed: ${(bad[0] as { error: Error }).error.message}`
+        : `Imported ${fetched.length} file${fetched.length === 1 ? '' : 's'} as ${groups.length} list${groups.length === 1 ? '' : 's'}${windows ? ` with ${windows} time window${windows === 1 ? '' : 's'} to filter by` : ''}.`,
       bad.length > 0,
     )
-    if (ok.length) setSelected(new Set())
+    if (fetched.length) setSelected(new Set())
     setBusy(false)
   }
 
@@ -131,14 +133,15 @@ export function ImportPanel({ company, onImport }: Props) {
     setBusy(true)
     try {
       const forced = companyOverride.trim() ? normalizeCompany(companyOverride) : undefined
-      const items: ImportedListPayload[] = []
+      const uploaded: UploadedFile[] = []
       for (const file of files) {
         const fileCompany = forced ?? describePath(file.name, '').company
         const parsed = await parseImportFile(file, { company: fileCompany })
-        items.push({ file: { name: file.name, parsed, company: fileCompany, lastModified: new Date(file.lastModified).toISOString() } })
+        uploaded.push({ name: file.name, parsed, company: fileCompany, lastModified: new Date(file.lastModified).toISOString() })
       }
-      onImport(items)
-      say(`Imported ${items.length} file${items.length === 1 ? '' : 's'}.`)
+      const groups = groupUploads(uploaded)
+      onImport(groups.map((group) => ({ group })))
+      say(`Imported ${uploaded.length} file${uploaded.length === 1 ? '' : 's'} as ${groups.length} list${groups.length === 1 ? '' : 's'}.`)
     } catch (error) {
       say(error instanceof Error ? error.message : 'Import failed.', true)
     } finally {
@@ -226,7 +229,7 @@ export function ImportPanel({ company, onImport }: Props) {
             </button>
           </div>
 
-          <div className="scan-list">
+          <div className="scan-list stagger">
             {matches.slice(0, MAX_ROWS).map((candidate) => (
               <label key={candidate.path} className="scan-row">
                 <input type="checkbox" className="check" checked={selected.has(candidate.path)} onChange={() => toggle(candidate.path)} />

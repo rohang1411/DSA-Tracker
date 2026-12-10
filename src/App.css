@@ -952,6 +952,16 @@ button.simple-row:hover {
   font-size: 13px;
 }
 
+.list-row-windows {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.window-tools {
+  align-items: center;
+}
+
 .list-row-progress {
   display: grid;
   gap: 6px;
@@ -1190,7 +1200,12 @@ button.simple-row:hover {
   overflow-x: auto;
   border: var(--bw) solid var(--border);
   border-radius: var(--r-lg);
-  background: var(--surface);
+  background:
+    linear-gradient(to right, var(--surface) 30%, transparent) left center / 28px 100% no-repeat local,
+    linear-gradient(to left, var(--surface) 30%, transparent) right center / 28px 100% no-repeat local,
+    linear-gradient(to right, var(--border), transparent) left center / 10px 100% no-repeat scroll,
+    linear-gradient(to left, var(--border), transparent) right center / 10px 100% no-repeat scroll,
+    var(--surface);
 }
 
 .question-table > * {
@@ -1664,7 +1679,8 @@ button.simple-row:hover {
 
 .theme-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  max-width: 720px;
   gap: 10px;
   padding: 14px 0 4px;
 }
@@ -1941,4 +1957,102 @@ button.simple-row:hover {
 .question-row .select.is-open {
   border-color: var(--border-strong);
   background: var(--surface);
+}
+
+@media (max-width: 640px) {
+  .theme-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ---- Interview feed: follow-ups in the details drawer ------------------------------------------- */
+
+.followups-summary,
+.followups-note {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.followup-list {
+  display: grid;
+  gap: 14px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.followup {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.followup .done-toggle {
+  margin-top: 1px;
+}
+
+.followup-body {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.followup-body p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.followup.practised .followup-body > p {
+  color: var(--text-2);
+}
+
+.followup-delta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.followup-sources {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.followup-sources li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.followup-sources a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--accent);
+}
+
+.followup-rewordings {
+  display: grid;
+  gap: 10px;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+.followup-rewordings summary {
+  cursor: pointer;
+  color: var(--text-2);
+}
+
+.followup-rewordings[open] summary {
+  margin-bottom: 10px;
 }

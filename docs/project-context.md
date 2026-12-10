@@ -4,7 +4,7 @@ Read this first. It is the map of the project: what it does, where things live, 
 
 ## What this project is
 
-A local-first web app for tracking DSA practice. The main flow is company-first: open a company (for example Amazon), see every list you have for it (different GitHub repos, time windows, versions), open one list as a sheet, and track per question: done, solve count, confidence, "redo", notes, favorite.
+A local-first web app for tracking DSA practice. The main flow is company-first: open a company (for example Amazon), see every list you have for it (one per source: a GitHub repo, a workbook, an upload), open one list as a sheet and filter it by time window (30 days, 3 months, all time...), and track per question: done, solve count, confidence, "redo", notes, favorite.
 
 Progress belongs to the **question**, not to a list. Mark "Two Sum" done in one Amazon list and it is done in every other list, company, and custom list that contains it.
 
@@ -18,7 +18,7 @@ The app is a single page with hash routes (`#/...`), so it works on localhost an
 | `#/companies` | Companies index | `CompaniesView` in `src/components/CompanyViews.tsx` | Import panel (GitHub URL or file), company cards, search and sort. |
 | `#/company/<slug>` | Company page | `CompanyView` | The company's lists as cards. Sort by recently updated (default), recently imported, most questions, most left to do, most complete, name. Filter by time window and source repo. Includes a virtual "All <company> questions" card. |
 | `#/list/<id>` | List sheet | `ListSheet` in `src/components/ListSheet.tsx` | The tracking table: filters (status, difficulty, topic, confidence, top N), sort (source order, frequency, acceptance, name, ...), source strip with upstream date and "Refresh from source", details drawer with preserved source columns. Also used for custom lists, Favorites, and `company-all:<slug>`. |
-| `#/settings` | Settings | `SettingsView` in `src/components/SettingsView.tsx` | Theme studio, saving and backup (browser, backup file, GitHub sync, manual copies), table columns, platforms, Google Sheets copy, reset. |
+| `#/settings` | Settings | `SettingsView` in `src/components/SettingsView.tsx` | Theme studio (Claude, Claude Dark, Midnight, Terminal, Minimal, System), saving and backup (browser, backup file, GitHub sync, manual copies), table columns, platforms, Google Sheets copy, reset. |
 
 Navigation chrome: sidebar (Dashboard, Companies, your top companies, custom lists, create list, Settings) and breadcrumbs on company and list pages.
 
@@ -37,7 +37,7 @@ src/
   backup.ts             File System Access auto-backup: file handle in IndexedDB, permission, read/write
   tracker.ts            Pure state transforms: importList, addQuestion, company summaries
   sync.ts               SyncBundle build/merge/union, file export/import, private-repo sync (cached remote version, conditional reads, direct pushes)
-  sheetsSync.ts         Legacy write-only Google Sheets export
+  sheetsSync.ts         Write-only Google Sheets export and its sign-in (token cached for its hour; only a click may open Google's window)
   storage.ts            Split localStorage persistence, migration, GitHub token storage
   normalizers.ts        Topic and company name normalisation
   ui.ts                 Shared UI helpers (dates, platform icons, ranks)
@@ -47,7 +47,7 @@ src/
     ListSheet.tsx       Sheet table, filters, details drawer, memoised rows
     Select.tsx          Custom dropdown (portal listbox, keyboard, type-ahead); replaces every native <select>
     Dashboard.tsx, SettingsView.tsx   Dashboard and Settings screens
-  index.css             Design tokens and the four themes (all colour, radius, type, density, motion variables)
+  index.css             Design tokens and the five themes (all colour, radius, type, density, motion variables)
   App.css               Layout and components, written only against the tokens
   themes.css            Per-theme structural rules (shapes, interactions, progress bars, caret...) 
   __tests__/            Vitest tests (parsers, import/merge, GitHub paths, sync)
@@ -68,8 +68,11 @@ TrackerState = {
 }
 ```
 
-- `QuestionList` keeps `questionIds` plus optional company-list fields: `company`, `period`, `source` (`github` repo/ref/path/url, or `file`), `sourceUpdatedAt` (upstream commit date), `importedAt`, `entries` and `columns`.
-- `ListEntry` (`list.entries[questionId]`) holds what is specific to a question **in that list**: `rank` (row order in the source), `frequency`, `acceptance`, and `extra` (every other source column, keyed by its original header). Frequency scales differ between sources (0-100 in one, ~0-6 in another), so compare it only within a list.
+- `QuestionList` keeps `questionIds` plus optional company-list fields: `company`, `windows`, `legacyIds`, `source` (`github` repo/ref/path/url, or `file`), `sourceUpdatedAt` (upstream commit date), `importedAt`, `entries` and `columns`.
+- `ListEntry` (`list.entries[questionId]`) holds what is specific to a question **in that list**: `rank` (row order in the source), `frequency`, `acceptance`, and `extra` (every other source column, keyed by its original header).
+- **One list per source, windows as filters.** A company's `30 days`, `3 months`, `all time` files from one repo (or one workbook, or uploads named `amazon_30days.csv`...) are ONE list. `list.windows` is the set of filters (`{key,label,rank}`, narrowest first); `entry.byWindow[key]` holds the question's rank/frequency/acceptance in each window it appears in (so a question in three windows is one question tagged with three windows); top-level `rank/frequency/acceptance` are those of the broadest window, and `rank` is the position in the whole list. `source.parts` lists every file (`path` or `fileName`, plus its `window` key) so Refresh re-downloads them all and sync sends them as a reference. Lists without windows (a plain `Amazon.csv`) have no `windows` and no `byWindow`.
+- **Ids**: GitHub company lists are `slugify(repo-company)` (`githubGroupId`), uploads `file-<company or stem>` (`fileGroupId`), non-company GitHub files `githubListId(repo, path)`. Importing a window merges into the existing list and replaces only that window; Refresh replaces the whole list from its parts.
+- **Migration**: `unifyLegacyLists` (run in `loadState` and on every remote bundle in `mergeBundle`) folds older per-file lists (`list.period`, one file each) into the unified list, carrying membership and per-window frequency, tombstoning the old ids and recording them in `legacyIds` (old `#/list/<id>` links still open). Progress lives on questions, so nothing is lost. It is idempotent. Frequency scales differ between sources (0-100 in one, ~0-6 in another), so compare it only within a list.
 - `Progress` has `done`, `doneCount`, `confidence`, `favorite`, `redo`, `notes`, `lastDoneAt`, and `updatedAt` (set on every edit; used to merge across devices).
 - `dashboard` ("All Questions") and `favorites` are built-in views; their `questionIds` are derived at render time, not stored.
 - Company membership: a company appears if any list has `company`, or any question has it in `companies`. Importing a list for a company also tags its questions with that company.
@@ -92,6 +95,8 @@ Entry points: `ImportPanel` (UI) -> `github.ts` (`parseGithubUrl`, `scanRepo`, `
 | F | `data/amazon.csv` | file name | none |
 
 Each file is judged on its own, so mixed repos work; the repo-wide pass only decides which *uncertain* guesses to trust (an unknown flat name such as `zoho_all.csv` is a company when several names share several windows, or most names are known companies; `NeetCode 150.csv` is not a company). Wrapper folders (`data/`, `companies/`, `A-C/`) are skipped.
+
+Files of the same company from the same repo are fetched, then grouped by `groupFetched` into one list (`importGroup` in `tracker.ts`); uploads go through `groupUploads`. Windows can also come from inside a file (`applyWindowHints` in `importers.ts`): one sheet tab or heading or JSON key per window, or a `Period`/`Timeframe` column (several windows in one cell are fine). Google Sheets cannot be fetched from the browser (no CORS on exports), so download a Sheet as `.xlsx` and upload it.
 
 Time windows are parsed semantically (`parsePeriod`): `thirty days`, `thirtydays`, `30-days`, `last_30_days`, `1 month`, `3months`, `threemonths`, `90 days`, `6mo`, `6+ months`, `more than six months`, `oneyear`, `12 months`, `alltime`, `overall`, with ordering prefixes (`1.`, `01_`). They normalise to one key (`30d`, `3m`, `6m`, `gt-6m`, `1y`, `all`) and label, with a sort rank. Names the vocabulary does not know but that recur under three or more company folders (`easy`, `recent`) are treated as filters too.
 
@@ -129,7 +134,7 @@ Three automatic layers, all built on the **sync bundle** (`sync.ts`):
 - **Bundle**: all non-default progress, list definitions, deletion markers, and the questions that no GitHub list will recreate. GitHub-imported lists travel as references (repo + ref + path) and are re-downloaded on the other device; custom lists and file imports travel in full.
 - **Merge rule**: per question the newest `updatedAt` wins; lists union with deletion markers honoured. Pushing unions with the remote copy first.
 - **Request cost of GitHub sync**: the remote file's `sha`, ETag and last-known content are cached (memory + `localStorage`). After an edit with a known remote version the push is a single request with no read first (`intent: 'edit'`); if GitHub reports a conflict it falls back to read, merge, push (max 3 rounds). A load or focus check is a conditional read that answers 304 for free when nothing changed. Edits are batched: push 8 s after the last edit, never later than 60 s after the first unsynced one; focus checks are at least 2 minutes apart. Failures back off exponentially (30 s up to 10 min) and a rate limit pauses auto-sync until `x-ratelimit-reset`.
-- **Manual copies** (optional): progress file export/import (same merge) and a full backup with list contents. Google Sheets is a write-only dump.
+- **Manual copies** (optional): progress file export/import (same merge) and a full backup with list contents. Google Sheets is a write-only dump: Google gives a browser app a one-hour token, which is kept in `sessionStorage` and reused; background syncs never open a sign-in window, and once the hour is up they pause (status `needs-auth`) until "Connect and sync" is pressed.
 - The token lives under its own `localStorage` key and is never part of state, exports, bundles or the backup file.
 
 ## Deploying to GitHub Pages
@@ -142,7 +147,10 @@ Three automatic layers, all built on the **sync bundle** (`sync.ts`):
 - Progress is global per question; never store progress on a list.
 - Every progress edit must set `updatedAt` (use `touchProgress`) or sync cannot order it.
 - Table rows are memoised; handlers passed to `ListSheet` must keep stable identities (see `handlers` in `App.tsx`).
-- Themes: every colour, radius, font, density and motion value is a CSS variable set per theme in `index.css`; `themes.css` holds each theme's structural differences. New UI uses the tokens and the shared classes (`.btn`, `.field`, `.chip`, `.panel`, `.bar`, `.select`), never hard-coded colours, and must look right in all four themes. Use `Select`, not `<select>`.
+- Themes: every colour, radius, font, density and motion value is a CSS variable set per theme in `index.css`; `themes.css` holds each theme's structural differences. New UI uses the tokens and the shared classes (`.btn`, `.field`, `.chip`, `.panel`, `.bar`, `.select`), never hard-coded colours, and must look right in all five themes. Use `Select`, not `<select>`.
+- Motion lives in `src/motion.css` and is driven by tokens in `index.css` (`--ease-out`, `--t-enter`, `--stagger`, `--rise`, `--lift`, `--ambient`). Terminal and Minimal zero them, Midnight tones them down, and everything sits under `prefers-reduced-motion: no-preference`. Add `stagger` to a container to cascade its children in; animate only `transform`/`opacity`, and use `backwards` fill so hover transforms still work. `AnimatedNumber` counts stats up and keeps the real value in its `aria-label`.
+- Progress invariant: `done` is true exactly when `doneCount > 0`. Use `toggleDoneProgress` / `stepDoneCount` in `tracker.ts`; `normalizeProgress` (`data.ts`) repairs data on load and on sync merge.
+- Interview feed (reported follow-ups): `src/feed.ts` is the pure reader (`parseFeedShard`, `buildFeedIndex`, `followUpsFor`); `useFeed` supplies the parsed feed (nothing in production until the loader exists; `localStorage['dsa-tracker:feed-fixture']='1'` loads `feedFixture.ts` in dev only). `FollowUps` renders in the details drawer and returns nothing when `followUpsFor` is null: no data means no heading, badge or placeholder. Practised marks live on the progress record (`followUps`, per variation id, merged key by key in `data.ts#mergeFollowUps`). Data contract: PR #5 plan, section 4.3.
 
 ## Known limitations
 

@@ -1,6 +1,7 @@
-import { createProgress } from './data'
+import { createProgress, mergeFollowUps, normalizeProgress } from './data'
 import { githubFetch, GithubError, parseGithubUrl } from './github'
 import { getGithubToken } from './storage'
+import { unifyLegacyLists } from './tracker'
 import type { Progress, Question, QuestionList, SyncSettings, TrackerState } from './types'
 
 /**
@@ -28,6 +29,7 @@ const isDefaultProgress = (progress: Progress) =>
   !progress.favorite &&
   !progress.redo &&
   !progress.notes &&
+  !Object.keys(progress.followUps ?? {}).length &&
   progress.confidence === 'Low'
 
 const time = (value?: string) => (value ? Date.parse(value) || 0 : 0)
@@ -75,7 +77,7 @@ export const isBundle = (value: unknown): value is SyncBundle =>
 export const bundleDiffers = (local: SyncBundle, remote: SyncBundle) => {
   const newerProgress = Object.entries(local.progress).some(([id, mine]) => {
     const theirs = remote.progress[id]
-    return !theirs || time(mine.updatedAt) > time(theirs.updatedAt)
+    return !theirs || time(mine.updatedAt) > time(theirs.updatedAt) || mergeFollowUps(theirs.followUps, mine.followUps) !== theirs.followUps
   })
   const newList = Object.keys(local.lists).some((id) => !remote.lists[id])
   const staleList = Object.keys(remote.lists).some((id) => time(local.deletedLists[id]) > time(remote.deletedLists?.[id]) || (local.deletedLists[id] && !local.lists[id]))
@@ -92,7 +94,13 @@ export const unionBundles = (local: SyncBundle, remote: SyncBundle): SyncBundle 
   })
   const progress = { ...remote.progress }
   Object.entries(local.progress).forEach(([id, mine]) => {
-    if (!progress[id] || time(mine.updatedAt) >= time(progress[id].updatedAt)) progress[id] = mine
+    const theirs = progress[id]
+    if (!theirs) progress[id] = mine
+    else {
+      const base = time(mine.updatedAt) >= time(theirs.updatedAt) ? mine : theirs
+      const followUps = mergeFollowUps(mine.followUps, theirs.followUps)
+      progress[id] = followUps === base.followUps ? base : { ...base, followUps }
+    }
   })
   const lists = { ...local.lists }
   Object.values(remote.lists).forEach((theirs) => {
@@ -117,13 +125,23 @@ export type MergeResult = {
   needsPush: boolean
 }
 
-export const mergeBundle = (state: TrackerState, remote: SyncBundle): MergeResult => {
+/** A bundle written by an older version holds one list per file; fold them the same way local data is folded. */
+const unifyRemote = (remote: SyncBundle): SyncBundle => {
+  const folded = unifyLegacyLists({ lists: remote.lists, deletedLists: {}, activeListId: '' } as unknown as TrackerState)
+  return folded.lists === remote.lists ? remote : { ...remote, lists: folded.lists }
+}
+
+export const mergeBundle = (state: TrackerState, incoming: SyncBundle): MergeResult => {
+  const remote = unifyRemote(incoming)
   // Progress: newest edit per question wins.
   const progress = { ...state.progress }
   Object.entries(remote.progress).forEach(([id, theirs]) => {
     const mine = progress[id]
     if (!mine || isDefaultProgress(mine) || time(theirs.updatedAt) > time(mine.updatedAt)) {
-      progress[id] = { ...createProgress(), ...theirs }
+      progress[id] = normalizeProgress({ ...createProgress(), ...theirs, followUps: mergeFollowUps(mine?.followUps, theirs.followUps) })
+    } else {
+      const followUps = mergeFollowUps(mine.followUps, normalizeProgress({ ...createProgress(), ...theirs }).followUps)
+      if (followUps !== mine.followUps) progress[id] = { ...mine, followUps }
     }
   })
 

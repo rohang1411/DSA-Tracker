@@ -1,7 +1,8 @@
 import { strFromU8, unzipSync } from 'fflate'
 import { platforms } from './data'
 import { knownCompanies, normalizeCompany, normalizeTopic } from './normalizers'
-import type { ImportedQuestion, Platform, Question } from './types'
+import { parsePeriod } from './structure'
+import type { ImportedQuestion, Platform, Question, WindowInfo } from './types'
 
 /**
  * List parsing. Everything here is pure (text/bytes in, questions out) so it can run in the
@@ -14,6 +15,8 @@ export type ParsedList = {
   questions: ImportedQuestion[]
   /** Original headers of the source table(s), for showing preserved extra columns. */
   columns: string[]
+  /** Time windows the source itself spells out (sheet tabs, headings, a "Period" column); questions point at them. */
+  windows?: WindowInfo[]
 }
 
 export type ParseOptions = {
@@ -352,6 +355,62 @@ const rowToQuestion = (raw: RawRow, section: string | undefined, options: ParseO
   } satisfies ImportedQuestion
 }
 
+const periodColumn = /^(period|timeperiod|timeframe|timewindow|window|duration|recency|askedin|askedwithin|askedinlast|lastasked|time|when|range|daterange|bucket|lastseen)$/
+
+/**
+ * Some sources spell out time windows inside one file: one sheet tab per window, one heading per window, or a
+ * "Period" column. Rows then get `windows` and that scaffolding is not also shown as a topic or a column.
+ */
+export const applyWindowHints = (list: ParsedList): ParsedList => {
+  const found = new Map<string, WindowInfo>()
+  const questions = list.questions.map((question) => ({ ...question }))
+  let columns = list.columns
+
+  // 1. A column whose values are windows ("30 days", "3 months, 6 months").
+  const candidates = list.columns.filter((header) => periodColumn.test(normalizeLoose(header)))
+  for (const header of candidates) {
+    const values = questions.map((question) => question.extra?.[header]).filter((value): value is string => Boolean(value))
+    if (!values.length) continue
+    const parsedValues = values.map((value) => value.split(/\s*(?:[,;|/&]|\band\b)\s*/i).map((part) => parsePeriod(part)))
+    const understood = parsedValues.filter((parts) => parts.every(Boolean)).length
+    if (understood / values.length < 0.8) continue
+    questions.forEach((question) => {
+      const value = question.extra?.[header]
+      if (!value) return
+      const infos = value.split(/\s*(?:[,;|/&]|\band\b)\s*/i).map((part) => parsePeriod(part)).filter((info): info is WindowInfo => Boolean(info))
+      infos.forEach((info) => found.set(info.key, info))
+      question.windows = [...new Set([...(question.windows ?? []), ...infos.map((info) => info.key)])]
+      const { [header]: _removed, ...rest } = question.extra ?? {}
+      void _removed
+      question.extra = Object.keys(rest).length ? rest : undefined
+    })
+    columns = columns.filter((column) => column !== header)
+  }
+
+  // 2. Sections (tabs, headings, JSON keys) that are windows. Needs real evidence: two windows, or most rows.
+  const sections = new Map<string, WindowInfo>()
+  questions.forEach((question) => {
+    if (!question.section || sections.has(question.section)) return
+    const info = parsePeriod(question.section)
+    if (info) sections.set(question.section, info)
+  })
+  const sectioned = questions.filter((question) => question.section)
+  const inWindowSection = sectioned.filter((question) => sections.has(question.section ?? '')).length
+  if (sections.size && (sections.size >= 2 || inWindowSection / Math.max(sectioned.length, 1) >= 0.5)) {
+    questions.forEach((question) => {
+      const info = question.section ? sections.get(question.section) : undefined
+      if (!info) return
+      found.set(info.key, info)
+      question.windows = [...new Set([...(question.windows ?? []), info.key])]
+      const topic = normalizeTopic(question.section ?? '')
+      question.tags = (question.tags ?? []).filter((tag) => tag !== topic)
+      question.section = undefined
+    })
+  }
+
+  return found.size ? { ...list, questions, columns, windows: [...found.values()].sort((a, b) => a.rank - b.rank) } : list
+}
+
 const tablesToList = (tables: Table[], options: ParseOptions): ParsedList => {
   const questions: ImportedQuestion[] = []
   const columns: string[] = []
@@ -366,7 +425,7 @@ const tablesToList = (tables: Table[], options: ParseOptions): ParsedList => {
       if (question) questions.push(question)
     })
   })
-  return { questions, columns }
+  return applyWindowHints({ questions, columns })
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -100,7 +100,7 @@ Research was done on 2026-12-09 using web search and page reads. "Verified" mean
 
 ### 2.3 Models for local matching (CPU, in CI)
 
-From a model comparison read on 2026-12-09 ([supermemory ranking](https://supermemory.ai/blog/best-open-source-embedding-models-benchmarked-and-ranked/), MTEB English retrieval): bge-small-en-v1.5 (MIT, 33.4M params, 384 dims, 512 tokens, 53.86), granite-embedding-small-english-r2 (Apache-2.0, 47.7M, 384 dims, 8,192 tokens, 53.93), all-MiniLM-L6-v2 (Apache-2.0, 22.7M, 384 dims, 256 word pieces, 42.92). All run on a CI CPU. Two independent write-ups agree that small models are enough and that you must test on your own corpus (["evaluate on your corpus"](https://medium.com/@saliimranz12/embedding-models-compared-what-actually-matters-for-rag-f17881893901)). Plan: pick **bge-small-en-v1.5** as default and run a Phase 0 spike against granite-small (longer context) on our gold pairs.
+From a model comparison read on 2026-12-09 ([supermemory ranking](https://supermemory.ai/blog/best-open-source-embedding-models-benchmarked-and-ranked/), MTEB English retrieval): bge-small-en-v1.5 (MIT, 33.4M params, 384 dims, 512 tokens, 53.86), granite-embedding-small-english-r2 (Apache-2.0, 47.7M, 384 dims, 8,192 tokens, 53.93), all-MiniLM-L6-v2 (Apache-2.0, 22.7M, 384 dims, 256 word pieces, 42.92). All run on a CI CPU. Two independent write-ups agree that small models are enough and that you must test on your own corpus (["evaluate on your corpus"](https://medium.com/@saliimranz12/embedding-models-compared-what-actually-matters-for-rag-f17881893901)). Plan: pick **bge-small-en-v1.5** as default. Phase 0 compared it with granite-small on the Amazon sibling pairs: bge-small separates better and has far fewer false near-matches among random pairs, so granite-small is dropped unless long texts matter ([results](phase-0-spike-results.md)).
 
 ### 2.4 LLM pricing used for estimates
 
@@ -633,7 +633,7 @@ Each phase is shippable on its own and ends with tests green (`npm test`, `npm r
 
 ### Phase 0: spike and gold seed (about 1 to 2 days)
 
-> **Status 2026-12-10:** lexical/guard measurements are done and the embedding measurements are blocked on the sandbox network policy (`huggingface.co`). Results and plan changes: [phase-0-spike-results.md](phase-0-spike-results.md).
+> **Status 2026-12-10:** Phase 0 measurements are done except the 120 gold mentions (need Rohan's clips). Node passes (bge-small: 239 texts/s on 2 cores against a bar of 20), so the pipeline stays TypeScript; embeddings alone over-merge siblings (12% of sibling pairs even at cosine 0.98), so they remain candidate generators only; granite-small is dropped. Results and plan changes: [phase-0-spike-results.md](phase-0-spike-results.md).
 
 - Load bge-small (and granite-small) with `onnxruntime-node` / transformers.js in Node 22; measure throughput and memory on a 2-vCPU runner; confirm at least about 20 short texts/second. **If the Node route fails, switch the pipeline to Python (`fastembed`, `rapidfuzz`) and keep the TypeScript app untouched**; the file formats are the contract, so this is a contained decision.
 - Build the catalogue from the Tier A CSVs; generate the sibling-problem hard-negative set; measure raw embedding over-merge rate (this number justifies the guard rules and the classifier).
@@ -669,7 +669,7 @@ Each phase is shippable on its own and ends with tests green (`npm test`, `npm r
 ## 17. Open decisions for Rohan (recommended option first)
 
 1. **Source policy. DECIDED (2026-12-09, Rohan; 2026-12-10 update): Tier A + Tier B only, Tier C stays off. The optional export emails to Hack2Hire and 1point3acres are dropped (Rohan, 2026-12-10).** Not chosen: also build a personal-use fetcher for one or two sites despite their terms (not recommended; reasons in section 15). The export email is optional and can be dropped; nothing in the build depends on a reply.
-2. **Pipeline language.** **Recommended: TypeScript in this repo, with the Phase 0 spike deciding.** Alternative: Python for the pipeline only.
+2. **Pipeline language.** **DECIDED by the Phase 0 spike (2026-12-10): TypeScript in this repo on Node 22.** bge-small via transformers.js ran 239 texts/s on 2 cores (bar was 20); Python fallback not needed. Alternative not taken: Python for the pipeline only.
 3. **Data repo and workflow location.** **Recommended: private repo `dsa-interview-feed`, workflow inside it (Option A).** Alternative: workflow in this public repo with a PAT.
 4. **Optional paid or low-yield sources (X, HN, GitHub search).** **Recommended: leave off until the capture flow has produced data**, then enable X with a $5/month cap if yield justifies it.
 5. **Reddit historical backfill.** **Recommended: skip for now**; revisit only if a legitimate archive is still available and licensed for this use.
@@ -715,7 +715,7 @@ The plan was reviewed twice after the first full draft, once as an AI/ML enginee
 | S9 | Gold data and fixtures could leak third-party text into a public repo. | Legal exposure. | Gold set in the private repo; code repo fixtures are hand-written (14.1, 15). |
 | S10 | Secrets and permissions were implicit. | Key leakage, over-broad tokens. | Actions secrets, minimal `permissions`, separate repo token scope, no token in URLs (15). |
 | S11 | Scheduled workflows are best-effort and can be disabled; no staleness signal. | Feed silently goes stale. | Stale banner from `generatedAt`, dispatch, keepalive, failure issue (10, 13). |
-| S12 | Pipeline language choice assumed to work. | Node ONNX embedding could be slow or fragile. | Phase 0 spike with an explicit fallback to Python behind the same file contract (16, 17). |
+| S12 | Pipeline language choice assumed to work. | Node ONNX embedding could be slow or fragile. | **Resolved by the Phase 0 spike (2026-12-10): Node measured at 239 texts/s on 2 cores; only re-check on the real Actions runner.** Python fallback stays available behind the same file contract (16, 17). |
 | S13 | No operational visibility. | Cannot see cost, queue growth or auto-resolution rate. | `stats.json` run report surfaced in Settings; weekly audit sample (6.7, 11.2, 14.3). |
 
 ### 18.3 Changes from the second research pass (budget-driven)

@@ -87,7 +87,7 @@ Research was done on 2026-12-09 using web search and page reads. "Verified" mean
 | --- | --- | --- | --- |
 | **Blind (TeamBlind)** | No | Verified, [Terms of Use](https://us.teamblind.com/setting/term): prohibits "Crawling, scraping, data mining, data extracting, duplicating, copying... any part or all of the Service or Content... whether through automated or manual means." No public API found. | Tier B capture of posts Rohan reads; store link + short excerpt. |
 | **1point3acres** | No | Body text login/points-gated (verified on a sample thread); terms not verified; sells its own bank. Chinese text. | Tier B. Chinese posts go to LLM extraction (section 7.3). |
-| **Hack2Hire** | No | Verified ToS above. | Tier B or partnership email. |
+| **Hack2Hire** | No | Verified ToS above. | Tier B only (export email dropped). |
 | **LeetCode Discuss** (Interview section) | No | Verified, [LeetCode ToS](https://leetcode.com/terms/): "Activities such as 'crawling,' 'scraping,' or 'spidering' any part of the Service... are strictly forbidden." Third-party note says robots.txt disallows `/api/` (not verified). | Tier B. The company-tag dumps already carry LeetCode's own signal. |
 | **Reddit** | Not durably | Reported (several third-party write-ups citing Reddit admin posts on r/redditdev, 2026-08-05 and 2026-09-30; I could not open the primary posts): new public Data API requests closed **2026-10-31**; unregistered apps start losing access **2027-01-12**; public access closes **March 2027**; RSS support ends **2026-11-13** (a Nov 16 forum report says subreddit feeds still returned items). Free tier was 100 QPM per OAuth client for approved non-commercial use ([Data API Terms](https://redditinc.com/policies/data-api-terms)). Community archives (Arctic Shift, PullPush) exist, but one r/redditdev thread says Arctic Shift "no longer works" (snippet only, not verified), and Reddit has called Pushshift a violation of its terms. Paid scraper APIs exist (cost per call, ToS grey). | Do **not** build on Reddit in v1. Tier B capture of posts Rohan reads. Optional later: one-time historical backfill if a legitimate archive is still available (decision, section 17). |
 | **LinkedIn** | No | The [User Agreement prohibits bots and automated access](https://www.linkedin.com/blog/member/trust-and-safety/update-hi-q-legal-proceeding); in hiQ v. LinkedIn the court held the agreement prohibited scraping and hiQ was found to have breached it ([Ninth Circuit opinion](https://cdn.ca9.uscourts.gov/datastore/opinions/2022/04/18/17-16783.pdf)). | Tier B only. |
@@ -633,6 +633,8 @@ Each phase is shippable on its own and ends with tests green (`npm test`, `npm r
 
 ### Phase 0: spike and gold seed (about 1 to 2 days)
 
+> **Status 2026-12-10:** lexical/guard measurements are done and the embedding measurements are blocked on the sandbox network policy (`huggingface.co`). Results and plan changes: [phase-0-spike-results.md](phase-0-spike-results.md).
+
 - Load bge-small (and granite-small) with `onnxruntime-node` / transformers.js in Node 22; measure throughput and memory on a 2-vCPU runner; confirm at least about 20 short texts/second. **If the Node route fails, switch the pipeline to Python (`fastembed`, `rapidfuzz`) and keep the TypeScript app untouched**; the file formats are the contract, so this is a contained decision.
 - Build the catalogue from the Tier A CSVs; generate the sibling-problem hard-negative set; measure raw embedding over-merge rate (this number justifies the guard rules and the classifier).
 - Label the first 120 mentions. Output: `docs/` note with measured numbers, and a go/no-go on Node vs Python.
@@ -666,7 +668,7 @@ Each phase is shippable on its own and ends with tests green (`npm test`, `npm r
 
 ## 17. Open decisions for Rohan (recommended option first)
 
-1. **Source policy. DECIDED (2026-12-09, Rohan): Tier A + Tier B only, Tier C stays off, and we email Hack2Hire and 1point3acres asking for an export or permission while we build.** Not chosen: also build a personal-use fetcher for one or two sites despite their terms (not recommended; reasons in section 15). The export email is optional and can be dropped; nothing in the build depends on a reply.
+1. **Source policy. DECIDED (2026-12-09, Rohan; 2026-12-10 update): Tier A + Tier B only, Tier C stays off. The optional export emails to Hack2Hire and 1point3acres are dropped (Rohan, 2026-12-10).** Not chosen: also build a personal-use fetcher for one or two sites despite their terms (not recommended; reasons in section 15). The export email is optional and can be dropped; nothing in the build depends on a reply.
 2. **Pipeline language.** **Recommended: TypeScript in this repo, with the Phase 0 spike deciding.** Alternative: Python for the pipeline only.
 3. **Data repo and workflow location.** **Recommended: private repo `dsa-interview-feed`, workflow inside it (Option A).** Alternative: workflow in this public repo with a PAT.
 4. **Optional paid or low-yield sources (X, HN, GitHub search).** **Recommended: leave off until the capture flow has produced data**, then enable X with a $5/month cap if yield justifies it.
@@ -722,7 +724,7 @@ The plan was reviewed twice after the first full draft, once as an AI/ML enginee
 | --- | --- | --- |
 | B1 | Draft 2 still put an LLM on the normal path for free-text posts. For a user with no LLM budget that is the wrong default. | Capture-time rule-based suggestion plus human confirmation (6.3 step 0); LLM off by default (profile Z, 9.1). |
 | B2 | A "free LLM" fallback was assumed to exist. GitHub Models is retired (verified) and Gemini's free tier sends content to Google for training and human review (verified). | Removed GitHub Models from the options; free Gemini documented as a caveated, non-default choice (2.5). |
-| B3 | The source list was missing HelloInterview, the richest recency+frequency display found. Its terms also forbid scraping. | Added to 2.5; same Tier B treatment; email option widened. |
+| B3 | The source list was missing HelloInterview, the richest recency+frequency display found. Its terms also forbid scraping. | Added to 2.5; same Tier B treatment. |
 | B4 | Catalogue glosses assumed an LLM. | Glosses are optional (profile Z skips them); human confirmation covers descriptive mentions. |
 | B5 | Page-level clipping was possible but not discussed as a terms question. | Listed as an explicit grey-area decision (17.7), off by default. |
 

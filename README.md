@@ -50,4 +50,5 @@ Set the repo's Settings -> Pages -> Source to **GitHub Actions**. Every push to 
 ## Documentation
 
 - `docs/project-context.md`: architecture, site map, data model, import and sync design, limitations.
+- `docs/implementation-plans/`: written plans for upcoming work (currently the interview-question frequency feed).
 - `AGENTS.md`: working rules for AI coding agents.

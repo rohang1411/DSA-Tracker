@@ -159,3 +159,4 @@ Three automatic layers, all built on the **sync bundle** (`sync.ts`):
 - IndexedDB catalog storage; list-level "new since last import" badges after a refresh.
 - Spaced-repetition review queue driven by `redo`, confidence, and `lastDoneAt`.
 - Optional per-question editing of links, aliases and topics.
+- Self-maintaining feed of recently asked questions with frequency and variations: planned, not built. See `docs/implementation-plans/interview-question-frequency-feed.md`.
